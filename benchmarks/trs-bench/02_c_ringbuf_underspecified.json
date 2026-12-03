@@ -1,0 +1,36 @@
+{
+  "id": "bench-02-c-ringbuf-underspecified",
+  "title": "Port C ring buffer module to Rust",
+  "raw_intent": "Rewrite ringbuf.c in Rust so it is faster and easier to maintain.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "c",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "ringbuf"
+    ]
+  },
+  "constraints": [
+    {
+      "kind": "deterministic_output"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "c_header"
+    },
+    {
+      "step": "transform",
+      "name": "port_ring_buffer",
+      "idempotent": false
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": []
+}

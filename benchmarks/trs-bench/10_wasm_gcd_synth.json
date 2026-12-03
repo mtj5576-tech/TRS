@@ -1,0 +1,53 @@
+{
+  "id": "bench-10-wasm-gcd-synth",
+  "title": "Synthesize fuel-bounded WebAssembly Euclidean GCD kernel",
+  "raw_intent": "Synthesize a deterministic WebAssembly (WAT) function gcd(a: i64, b: i64) -> i64 using the iterative Euclidean algorithm under a 50,000-instruction Wasmtime fuel limit and verify gcd(48, 18) == 6.",
+  "agency_level": "h1_full_auto",
+  "task": {
+    "kind": "algorithm_synthesis",
+    "input_signature": "a: i64, b: i64",
+    "output_signature": "i64",
+    "target_runtime": {
+      "kind": "wasmtime_sandbox",
+      "fuel_limit": 50000
+    }
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "deterministic_output"
+    },
+    {
+      "kind": "single_threaded_only"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "i64_pair"
+    },
+    {
+      "step": "transform",
+      "name": "euclidean_gcd",
+      "idempotent": false
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "wasm_exec_equals",
+      "export_fn": "gcd",
+      "args": [
+        48,
+        18
+      ],
+      "expected": 6,
+      "fuel_limit": 50000
+    }
+  ]
+}

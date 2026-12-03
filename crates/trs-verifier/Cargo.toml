@@ -1,0 +1,18 @@
+[package]
+name = "trs-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L2 fast Rust compilation verifier, Wasmtime fuel-metered sandbox, Treefinement search, and TRS-Bench"
+
+[lints]
+workspace = true
+
+[dependencies]
+trs-ir.workspace = true
+wasmtime.workspace = true
+wat.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true

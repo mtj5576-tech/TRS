@@ -1,0 +1,83 @@
+{
+  "id": "bench-05-redundant-pipeline-refactor",
+  "title": "Refactor TypeScript config loader to Rust with redundant validation and normalization stages",
+  "raw_intent": "Port the TypeScript configuration loader to Rust and algebraically collapse duplicated consecutive schema validation, data normalization, and idempotent key-canonicalization stages.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "type_script",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "config_loader",
+      "schema_validator",
+      "env_expander"
+    ]
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "preserve_public_abi"
+    },
+    {
+      "kind": "deterministic_output"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "toml_json"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "normalize_data"
+    },
+    {
+      "step": "normalize_data"
+    },
+    {
+      "step": "transform",
+      "name": "canonicalize_keys",
+      "idempotent": true
+    },
+    {
+      "step": "transform",
+      "name": "canonicalize_keys",
+      "idempotent": true
+    },
+    {
+      "step": "serialize_output",
+      "format": "canonical_json"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 6
+    },
+    {
+      "predicate": "zero_unwrap_in_lib"
+    }
+  ]
+}

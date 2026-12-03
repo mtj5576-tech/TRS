@@ -1,0 +1,67 @@
+{
+  "id": "bench-07-go-rate-limiter-rust",
+  "title": "Refactor Go token bucket rate limiter to low-latency Rust library",
+  "raw_intent": "Port the Go token-bucket rate limiter into a safe, panic-free Rust library preserving public API compatibility with p99 allow-check latency under 2 ms.",
+  "agency_level": "h3_equal_partner",
+  "task": {
+    "kind": "refactor",
+    "source_language": "go",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "limiter",
+      "token_bucket",
+      "clock"
+    ]
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "preserve_public_abi"
+    },
+    {
+      "kind": "max_latency_ms",
+      "limit": 2
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "request_quota"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "transform",
+      "name": "refill_and_consume_tokens",
+      "idempotent": false
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 6
+    },
+    {
+      "predicate": "property_tests_pass",
+      "cases": 128
+    }
+  ]
+}

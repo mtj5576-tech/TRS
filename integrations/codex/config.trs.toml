@@ -1,0 +1,11 @@
+# Drop-in Codex CLI MCP configuration for the TRS Intent Compiler.
+# Merge this block into ~/.codex/config.toml or <repo>/.codex/config.toml.
+
+[mcp_servers.trs-intent-compiler]
+command = "trs"
+args = ["mcp"]
+startup_timeout_sec = 15
+tool_timeout_sec = 60
+
+[mcp_servers.trs-intent-compiler.env]
+TRS_EXPERIENCE_LOG = ".trs/experience.jsonl"

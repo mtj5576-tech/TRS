@@ -1,0 +1,24 @@
+[package]
+name = "trs-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agent-native CLI and MCP entrypoint for the TRS Intent Compiler framework"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "trs"
+path = "src/main.rs"
+
+[dependencies]
+trs-ir.workspace = true
+trs-engine.workspace = true
+trs-grammar.workspace = true
+trs-verifier.workspace = true
+trs-mcp.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

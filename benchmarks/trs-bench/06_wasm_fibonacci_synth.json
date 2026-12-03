@@ -1,0 +1,52 @@
+{
+  "id": "bench-06-wasm-fibonacci-synth",
+  "title": "Synthesize fuel-bounded WebAssembly Fibonacci kernel",
+  "raw_intent": "Synthesize a deterministic iterative WebAssembly (WAT) function fib(n: i64) -> i64 bounded by a 100,000-instruction Wasmtime fuel budget and verify fib(10) == 55.",
+  "agency_level": "h1_full_auto",
+  "task": {
+    "kind": "algorithm_synthesis",
+    "input_signature": "n: i64",
+    "output_signature": "i64",
+    "target_runtime": {
+      "kind": "wasmtime_sandbox",
+      "fuel_limit": 100000
+    }
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "deterministic_output"
+    },
+    {
+      "kind": "single_threaded_only"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "i64_args"
+    },
+    {
+      "step": "transform",
+      "name": "iterative_fibonacci",
+      "idempotent": false
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "wasm_exec_equals",
+      "export_fn": "fib",
+      "args": [
+        10
+      ],
+      "expected": 55,
+      "fuel_limit": 100000
+    }
+  ]
+}

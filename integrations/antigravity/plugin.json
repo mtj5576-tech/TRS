@@ -1,0 +1,22 @@
+{
+  "name": "trs-intent-compiler",
+  "version": "0.1.0",
+  "description": "TRS Intent Compiler plugin for Antigravity — L0 llguidance/SAP contract parsing, L1 Salsa+Egglog conflict & pipeline analysis, and L2 rustc metadata + Wasmtime fuel-metered verification via MCP stdio.",
+  "skills": [
+    "../trs-skill"
+  ],
+  "mcp_config": "mcp_config.example.json",
+  "capabilities": {
+    "mcp_transport": "stdio",
+    "tools": [
+      "trs_parse_contract",
+      "trs_check_assumptions",
+      "trs_analyze_contract",
+      "trs_compile_grammar",
+      "trs_export_wit",
+      "trs_verify_rust",
+      "trs_verify_wasm",
+      "trs_record_experience"
+    ]
+  }
+}

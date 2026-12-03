@@ -1,0 +1,63 @@
+{
+  "id": "bench-08-zero-copy-shared-mut-warn",
+  "title": "High-throughput log parser combining zero-copy borrowing with cross-thread shared mutability",
+  "raw_intent": "Build a high-throughput Rust log parser library that borrows zero-copy slices directly from input buffers while sharing mutable state across worker threads.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "codegen",
+    "target_language": "rust",
+    "crate_kind": "library",
+    "entry_interface": "parse_log_batch"
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "zero_copy_borrowing"
+    },
+    {
+      "kind": "shared_mutable_across_threads"
+    },
+    {
+      "kind": "parallel_execution_required"
+    },
+    {
+      "kind": "min_throughput_ops_per_sec",
+      "target": 250000
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "syslog_bytes"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "serialize_output",
+      "format": "structured_events"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 5
+    }
+  ]
+}

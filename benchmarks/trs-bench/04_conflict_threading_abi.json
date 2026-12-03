@@ -1,0 +1,66 @@
+{
+  "id": "bench-04-conflict-threading-abi",
+  "title": "Contradictory engine refactor with conflicting threading and ABI policies",
+  "raw_intent": "Refactor the C++ matching engine to Rust keeping single-threaded execution only while mandating parallel execution, and simultaneously preserving the public ABI while allowing breaking ABI changes.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "cpp",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "matcher",
+      "order_book"
+    ]
+  },
+  "constraints": [
+    {
+      "kind": "allow_unsafe_ffi_only"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "single_threaded_only"
+    },
+    {
+      "kind": "parallel_execution_required"
+    },
+    {
+      "kind": "preserve_public_abi"
+    },
+    {
+      "kind": "breaking_abi_allowed"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "order_stream"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "serialize_output",
+      "format": "trade_events"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 6
+    }
+  ]
+}

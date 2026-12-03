@@ -1,0 +1,17 @@
+[package]
+name = "trs-grammar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L0 token-level grammar compiler powered by llguidance for TRS intent contracts"
+
+[lints]
+workspace = true
+
+[dependencies]
+trs-ir.workspace = true
+llguidance.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+thiserror.workspace = true

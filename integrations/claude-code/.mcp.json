@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "trs-intent-compiler": {
+      "type": "stdio",
+      "command": "trs",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "TRS_EXPERIENCE_LOG": ".trs/experience.jsonl"
+      }
+    }
+  }
+}

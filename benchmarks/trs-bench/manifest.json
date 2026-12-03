@@ -1,0 +1,191 @@
+{
+  "suite": "trs-bench",
+  "version": "0.1.0",
+  "schema_target": "trs_ir::IntentContract",
+  "cases": [
+    {
+      "id": "bench-01-python-csv-to-rust",
+      "file": "01_python_csv_to_rust.json",
+      "category": "refactor_clean",
+      "description": "Clean Python-to-Rust CSV parser refactor with explicit safety, panic, and ABI policies; auto-proceeds under H2.",
+      "fixture": "fixtures/safe_parser.rs",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-02-c-ringbuf-underspecified",
+      "file": "02_c_ringbuf_underspecified.json",
+      "category": "assumptions_gate",
+      "description": "Underspecified C-to-Rust ring buffer port missing acceptance predicates and unsafe/panic/ABI policies; blocks under H2.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": false,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 4
+    },
+    {
+      "id": "bench-03-conflict-noalloc-dynamic",
+      "file": "03_conflict_noalloc_dynamic.json",
+      "category": "conflict_detection",
+      "description": "Contradictory contract combining no_heap_alloc and dynamic_collections_required; triggers L1 Egglog conflict error.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": true,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 1,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-04-conflict-threading-abi",
+      "file": "04_conflict_threading_abi.json",
+      "category": "conflict_detection",
+      "description": "Contradictory contract combining single_threaded_only + parallel_execution_required AND preserve_public_abi + breaking_abi_allowed.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": true,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 2,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-05-redundant-pipeline-refactor",
+      "file": "05_redundant_pipeline_refactor.json",
+      "category": "pipeline_simplification",
+      "description": "TypeScript-to-Rust config loader refactor with redundant consecutive validate_schema, normalize_data, and idempotent transform stages.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": true,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-06-wasm-fibonacci-synth",
+      "file": "06_wasm_fibonacci_synth.json",
+      "category": "wasm_synthesis",
+      "description": "AlgorithmSynthesis targeting WasmtimeSandbox verifying fib(10) == 55 within 100,000 fuel.",
+      "fixture": "fixtures/fib.wat",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-07-go-rate-limiter-rust",
+      "file": "07_go_rate_limiter_rust.json",
+      "category": "assumptions_gate",
+      "description": "Go-to-Rust rate limiter refactor under H3 with latency budget but no concurrency policy; triggers Medium-impact blocking question.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": false,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 1
+    },
+    {
+      "id": "bench-08-zero-copy-shared-mut-warn",
+      "file": "08_zero_copy_shared_mut_warn.json",
+      "category": "warning_detection",
+      "description": "High-throughput parser combining zero_copy_borrowing and shared_mutable_across_threads; triggers L1 Egglog warning.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": true,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 1,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-09-rust-cli-codegen-clean",
+      "file": "09_rust_cli_codegen_clean.json",
+      "category": "codegen_clean",
+      "description": "Greenfield Rust log-filter CLI binary codegen with strict compile, clippy, test, and zero-unwrap acceptance predicates.",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    },
+    {
+      "id": "bench-10-wasm-gcd-synth",
+      "file": "10_wasm_gcd_synth.json",
+      "category": "wasm_synthesis",
+      "description": "AlgorithmSynthesis targeting WasmtimeSandbox verifying gcd(48, 18) == 6 within 50,000 fuel.",
+      "fixture": "fixtures/gcd.wat",
+      "expect_parse_ok": true,
+      "expect_auto_proceed": true,
+      "expect_blocking_conflicts": false,
+      "expect_warnings": false,
+      "expect_pipeline_reduction": false,
+      "expected_min_conflicts": 0,
+      "expected_min_warnings": 0,
+      "expected_min_blocking_questions": 0
+    }
+  ],
+  "fixtures": {
+    "wasm": [
+      {
+        "file": "fixtures/fib.wat",
+        "export_fn": "fib",
+        "args": [10],
+        "expected": 55,
+        "fuel_limit": 100000,
+        "expect_trap": false
+      },
+      {
+        "file": "fixtures/gcd.wat",
+        "export_fn": "gcd",
+        "args": [48, 18],
+        "expected": 6,
+        "fuel_limit": 50000,
+        "expect_trap": false
+      },
+      {
+        "file": "fixtures/infinite_loop.wat",
+        "export_fn": "spin",
+        "args": [1],
+        "expected": null,
+        "fuel_limit": 10000,
+        "expect_trap": true
+      }
+    ],
+    "rust": [
+      {
+        "file": "fixtures/safe_parser.rs",
+        "expect_compile_ok": true,
+        "expect_zero_unsafe": true,
+        "expect_zero_unwrap": true
+      },
+      {
+        "file": "fixtures/buggy_borrow.rs",
+        "expect_compile_ok": false,
+        "expected_error_codes": ["E0502", "E0382"]
+      }
+    ]
+  }
+}

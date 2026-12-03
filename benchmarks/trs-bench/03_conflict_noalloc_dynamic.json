@@ -1,0 +1,51 @@
+{
+  "id": "bench-03-conflict-noalloc-dynamic",
+  "title": "Contradictory embedded parser requiring no_heap_alloc and dynamic collections",
+  "raw_intent": "Build a no_std packet parser in Rust that strictly forbids all heap allocations while storing unbounded header maps in dynamic growable collections.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "codegen",
+    "target_language": "rust",
+    "crate_kind": "library",
+    "entry_interface": "parse_packet_frame"
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "no_heap_alloc"
+    },
+    {
+      "kind": "dynamic_collections_required"
+    },
+    {
+      "kind": "deterministic_output"
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "binary_frame"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 4
+    }
+  ]
+}

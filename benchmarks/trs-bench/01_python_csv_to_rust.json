@@ -1,0 +1,86 @@
+{
+  "id": "bench-01-python-csv-to-rust",
+  "title": "Refactor Python CSV parser to safe zero-panic Rust library",
+  "raw_intent": "Port the legacy Python CSV reader and dialect parser into an idiomatic, safe Rust library preserving RFC 4180 behavior, zero unsafe blocks, Result-based error handling, and public API compatibility.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "python",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "csv_reader",
+      "dialect",
+      "record_parser"
+    ]
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "preserve_public_abi"
+    },
+    {
+      "kind": "deterministic_output"
+    },
+    {
+      "kind": "max_dependencies",
+      "limit": 4
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "csv"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "normalize_data"
+    },
+    {
+      "step": "serialize_output",
+      "format": "json_records"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "csv-utf8-bom",
+      "field": "input.encoding",
+      "inferred_value": "utf8_strip_leading_bom",
+      "rationale": "Legacy Python csv.reader strips an optional leading UTF-8 BOM when opened with utf-8-sig.",
+      "impact": "low",
+      "status": {
+        "state": "confirmed_by_human"
+      },
+      "options": [
+        "utf8_strip_leading_bom",
+        "strict_utf8_no_bom"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 8
+    },
+    {
+      "predicate": "zero_unwrap_in_lib"
+    }
+  ]
+}

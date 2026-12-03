@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/trs-ir",
+    "crates/trs-engine",
+    "crates/trs-grammar",
+    "crates/trs-verifier",
+    "crates/trs-mcp",
+    "crates/trs-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+trs-ir = { path = "crates/trs-ir" }
+trs-engine = { path = "crates/trs-engine" }
+trs-grammar = { path = "crates/trs-grammar" }
+trs-verifier = { path = "crates/trs-verifier" }
+trs-mcp = { path = "crates/trs-mcp" }
+
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+schemars = "1.2.3"
+tempfile = "3.27.0"
+proptest = "1.12.0"
+
+salsa = "0.28.7"
+egglog = { version = "3.0.0", default-features = false, features = ["serde"] }
+llguidance = "1.9.1"
+wasmtime = { version = "51.0.0", default-features = false, features = ["std", "runtime", "cranelift", "wat", "anyhow"] }
+wat = "1.264.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"

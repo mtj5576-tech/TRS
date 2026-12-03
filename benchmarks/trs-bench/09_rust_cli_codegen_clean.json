@@ -1,0 +1,88 @@
+{
+  "id": "bench-09-rust-cli-codegen-clean",
+  "title": "Generate clean Rust log-filter CLI binary with strict verification predicates",
+  "raw_intent": "Generate a greenfield Rust CLI binary named log-filter that reads NDJSON log streams from stdin, filters entries by severity and pattern, and outputs canonical NDJSON with zero unsafe code and clean clippy checks.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "codegen",
+    "target_language": "rust",
+    "crate_kind": "binary",
+    "entry_interface": "run_log_filter_cli"
+  },
+  "constraints": [
+    {
+      "kind": "zero_unsafe"
+    },
+    {
+      "kind": "no_panic_in_lib"
+    },
+    {
+      "kind": "deterministic_output"
+    },
+    {
+      "kind": "max_binary_size_kb",
+      "limit": 2048
+    },
+    {
+      "kind": "max_dependencies",
+      "limit": 5
+    }
+  ],
+  "pipeline": [
+    {
+      "step": "parse_input",
+      "format": "ndjson"
+    },
+    {
+      "step": "validate_schema"
+    },
+    {
+      "step": "transform",
+      "name": "filter_log_entries",
+      "idempotent": true
+    },
+    {
+      "step": "serialize_output",
+      "format": "ndjson"
+    },
+    {
+      "step": "verify_contract"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "cli-exit-codes",
+      "field": "cli.exit_codes",
+      "inferred_value": "0_matched_1_empty_2_error",
+      "rationale": "Standard UNIX grep-compatible exit codes allow composability in shell pipelines.",
+      "impact": "low",
+      "status": {
+        "state": "auto_accepted"
+      },
+      "options": [
+        "0_matched_1_empty_2_error",
+        "0_success_1_error"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "predicate": "cargo_check_clean"
+    },
+    {
+      "predicate": "clippy_clean",
+      "deny_warnings": true
+    },
+    {
+      "predicate": "unit_tests_pass",
+      "min_tests": 6
+    },
+    {
+      "predicate": "zero_unwrap_in_lib"
+    },
+    {
+      "predicate": "compile_latency_under_ms",
+      "budget_ms": 5000
+    }
+  ]
+}

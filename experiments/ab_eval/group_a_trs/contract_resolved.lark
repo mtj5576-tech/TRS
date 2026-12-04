@@ -1,0 +1,23 @@
+﻿start: header contract_line task_line target_line constraints_line signature_line deliverable_block footer
+header: "@trs_deliverable\n"
+contract_line: "contract: " CONTRACT_ID "\n"
+task_line: "task_kind: " TASK_KIND "\n"
+target_line: "target_language: " TARGET_LANG "\n"
+constraints_line: "constraints: [" constraint_list "]\n"
+constraint_list: CONSTRAINT_KW (", " CONSTRAINT_KW)*
+signature_line: "signature: " SIGNATURE "\n"
+deliverable_block: "```" FENCE_LANG "\n" code_lines "```\n"
+code_lines: CODE_LINE+
+footer: "@end_trs_deliverable" "\n"?
+
+CONTRACT_ID: "rate-guard-refactor-resolved"
+TASK_KIND: "refactor"
+TARGET_LANG: "rust"
+FENCE_LANG: "rust"
+CONSTRAINT_KW: "zero_unsafe" | "no_panic_in_lib" | "dynamic_collections_required" | "deterministic_output" | "breaking_abi_allowed" | "max_dependencies" | "custom:hot_path_zero_alloc" | "custom:concurrency_policy"
+SIGNATURE: /pub (async )?(fn|struct|enum|trait|type) [a-zA-Z_][a-zA-Z0-9_]*[^\r\n]*/
+RAW_CODE_LINE: /([^\r\n`][^\r\n]*|`([^\r\n`][^\r\n]*)?|`{2}([^\r\n`][^\r\n]*)?)?\n/
+FORBID_UNSAFE: /([^\r\n]*[^a-zA-Z0-9_\r\n])?unsafe([^a-zA-Z0-9_\r\n][^\r\n]*)?\n/
+FORBID_PANIC: /[^\r\n]*(\.unwrap\(\)|\.expect\(|panic!\()[^\r\n]*\n/
+CODE_LINE: RAW_CODE_LINE & ~FORBID_UNSAFE & ~FORBID_PANIC
+

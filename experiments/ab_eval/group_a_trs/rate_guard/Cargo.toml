@@ -1,0 +1,17 @@
+[package]
+name = "rate_guard"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-unsafe, overflow-proof multi-tenant token-bucket rate limiter refactored from legacy Python"
+
+[workspace]
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

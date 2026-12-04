@@ -1,0 +1,232 @@
+﻿{
+    "parse":  {
+                  "contract":  {
+                                   "id":  "rate-guard-refactor-initial",
+                                   "title":  "Refactor legacy Python rate limiter to standalone Rust rate_guard crate and WAT sandbox kernel",
+                                   "raw_intent":  "Refactor legacy_rate_limiter.py into a clean, minimal, rock-solid standalone Rust library crate named rate_guard plus refill_tokens.wat. Enforce zero unsafe, no unwrap/expect in non-test library code, structured Result errors. Hot path requires zero heap allocation while dynamically storing arbitrary new tenant states, and guarantees single-threaded deterministic execution while supporting concurrent shared mutable access across threads. Pipeline: parse config -\u003e validate schema -\u003e validate schema -\u003e normalize data -\u003e normalize data -\u003e rate-limit transform (idempotent) -\u003e rate-limit transform (idempotent) -\u003e serialize output.",
+                                   "agency_level":  "h2_confirm_high_risk",
+                                   "task":  {
+                                                "kind":  "refactor",
+                                                "source_language":  "python",
+                                                "target_language":  "rust",
+                                                "preserve_behavior":  true,
+                                                "target_modules":  [
+                                                                       "rate_guard"
+                                                                   ]
+                                            },
+                                   "constraints":  [
+                                                       {
+                                                           "kind":  "zero_unsafe"
+                                                       },
+                                                       {
+                                                           "kind":  "no_panic_in_lib"
+                                                       },
+                                                       {
+                                                           "kind":  "no_heap_alloc"
+                                                       },
+                                                       {
+                                                           "kind":  "dynamic_collections_required"
+                                                       },
+                                                       {
+                                                           "kind":  "single_threaded_only"
+                                                       },
+                                                       {
+                                                           "kind":  "parallel_execution_required"
+                                                       },
+                                                       {
+                                                           "kind":  "shared_mutable_across_threads"
+                                                       },
+                                                       {
+                                                           "kind":  "deterministic_output"
+                                                       }
+                                                   ],
+                                   "pipeline":  [
+                                                    {
+                                                        "step":  "parse_input",
+                                                        "format":  "kv_semicolon"
+                                                    },
+                                                    {
+                                                        "step":  "validate_schema"
+                                                    },
+                                                    {
+                                                        "step":  "validate_schema"
+                                                    },
+                                                    {
+                                                        "step":  "normalize_data"
+                                                    },
+                                                    {
+                                                        "step":  "normalize_data"
+                                                    },
+                                                    {
+                                                        "step":  "transform",
+                                                        "name":  "rate_limit",
+                                                        "idempotent":  true
+                                                    },
+                                                    {
+                                                        "step":  "transform",
+                                                        "name":  "rate_limit",
+                                                        "idempotent":  true
+                                                    },
+                                                    {
+                                                        "step":  "serialize_output",
+                                                        "format":  "structured_result"
+                                                    }
+                                                ],
+                                   "assumptions":  [
+
+                                                   ],
+                                   "acceptance":  [
+                                                      {
+                                                          "predicate":  "zero_unwrap_in_lib"
+                                                      },
+                                                      {
+                                                          "predicate":  "wasm_exec_equals",
+                                                          "export_fn":  "refill_tokens",
+                                                          "args":  [
+                                                                       10,
+                                                                       100,
+                                                                       2500,
+                                                                       20
+                                                                   ],
+                                                          "expected":  60,
+                                                          "fuel_limit":  100000
+                                                      }
+                                                  ]
+                               },
+                  "repairs_applied":  [
+
+                                      ],
+                  "clean_json":  "{\n  \"id\": \"rate-guard-refactor-initial\",\n  \"title\": \"Refactor legacy Python rate limiter to standalone Rust rate_guard crate and WAT sandbox kernel\",\n  \"raw_intent\": \"Refactor legacy_rate_limiter.py into a clean, minimal, rock-solid standalone Rust library crate named rate_guard plus refill_tokens.wat. Enforce zero unsafe, no unwrap/expect in non-test library code, structured Result errors. Hot path requires zero heap allocation while dynamically storing arbitrary new tenant states, and guarantees single-threaded deterministic execution while supporting concurrent shared mutable access across threads. Pipeline: parse config -\u003e validate schema -\u003e validate schema -\u003e normalize data -\u003e normalize data -\u003e rate-limit transform (idempotent) -\u003e rate-limit transform (idempotent) -\u003e serialize output.\",\n  \"agency_level\": \"h2_confirm_high_risk\",\n  \"task\": {\n    \"kind\": \"refactor\",\n    \"source_language\": \"python\",\n    \"target_language\": \"rust\",\n    \"preserve_behavior\": true,\n    \"target_modules\": [\n      \"rate_guard\"\n    ]\n  },\n  \"constraints\": [\n    {\n      \"kind\": \"zero_unsafe\"\n    },\n    {\n      \"kind\": \"no_panic_in_lib\"\n    },\n    {\n      \"kind\": \"no_heap_alloc\"\n    },\n    {\n      \"kind\": \"dynamic_collections_required\"\n    },\n    {\n      \"kind\": \"single_threaded_only\"\n    },\n    {\n      \"kind\": \"parallel_execution_required\"\n    },\n    {\n      \"kind\": \"shared_mutable_across_threads\"\n    },\n    {\n      \"kind\": \"deterministic_output\"\n    }\n  ],\n  \"pipeline\": [\n    {\n      \"step\": \"parse_input\",\n      \"format\": \"kv_semicolon\"\n    },\n    {\n      \"step\": \"validate_schema\"\n    },\n    {\n      \"step\": \"validate_schema\"\n    },\n    {\n      \"step\": \"normalize_data\"\n    },\n    {\n      \"step\": \"normalize_data\"\n    },\n    {\n      \"step\": \"transform\",\n      \"name\": \"rate_limit\",\n      \"idempotent\": true\n    },\n    {\n      \"step\": \"transform\",\n      \"name\": \"rate_limit\",\n      \"idempotent\": true\n    },\n    {\n      \"step\": \"serialize_output\",\n      \"format\": \"structured_result\"\n    }\n  ],\n  \"assumptions\": [],\n  \"acceptance\": [\n    {\n      \"predicate\": \"zero_unwrap_in_lib\"\n    },\n    {\n      \"predicate\": \"wasm_exec_equals\",\n      \"export_fn\": \"refill_tokens\",\n      \"args\": [\n        10,\n        100,\n        2500,\n        20\n      ],\n      \"expected\": 60,\n      \"fuel_limit\": 100000\n    }\n  ]\n}"
+              },
+    "check_assumptions":  {
+                              "contract_id":  "rate-guard-refactor-initial",
+                              "agency_level":  "h2_confirm_high_risk",
+                              "total_assumptions":  1,
+                              "blocking_questions":  [
+                                                         {
+                                                             "assumption_id":  "gap-abi-compat",
+                                                             "field":  "constraints.abi_compatibility",
+                                                             "impact":  "high",
+                                                             "prompt":  "Confirm \u0027constraints.abi_compatibility\u0027 (default: \u0027preserve_public_abi\u0027): Refactoring request did not state whether public API/ABI signatures may break.",
+                                                             "default_inferred":  "preserve_public_abi",
+                                                             "options":  [
+                                                                             "preserve_public_abi",
+                                                                             "breaking_abi_allowed (greenfield simplification)"
+                                                                         ]
+                                                         }
+                                                     ],
+                              "detected_gaps":  [
+                                                    {
+                                                        "id":  "gap-abi-compat",
+                                                        "field":  "constraints.abi_compatibility",
+                                                        "inferred_value":  "preserve_public_abi",
+                                                        "rationale":  "Refactoring request did not state whether public API/ABI signatures may break.",
+                                                        "impact":  "high",
+                                                        "status":  {
+                                                                       "state":  "unconfirmed"
+                                                                   },
+                                                        "options":  [
+                                                                        "preserve_public_abi",
+                                                                        "breaking_abi_allowed (greenfield simplification)"
+                                                                    ]
+                                                    }
+                                                ],
+                              "can_proceed_automatically":  false
+                          },
+    "analyze":  {
+                    "sap_repairs":  [
+
+                                    ],
+                    "assumptions":  {
+                                        "contract_id":  "rate-guard-refactor-initial",
+                                        "agency_level":  "h2_confirm_high_risk",
+                                        "total_assumptions":  1,
+                                        "blocking_questions":  [
+                                                                   {
+                                                                       "assumption_id":  "gap-abi-compat",
+                                                                       "field":  "constraints.abi_compatibility",
+                                                                       "impact":  "high",
+                                                                       "prompt":  "Confirm \u0027constraints.abi_compatibility\u0027 (default: \u0027preserve_public_abi\u0027): Refactoring request did not state whether public API/ABI signatures may break.",
+                                                                       "default_inferred":  "preserve_public_abi",
+                                                                       "options":  [
+                                                                                       "preserve_public_abi",
+                                                                                       "breaking_abi_allowed (greenfield simplification)"
+                                                                                   ]
+                                                                   }
+                                                               ],
+                                        "detected_gaps":  [
+                                                              {
+                                                                  "id":  "gap-abi-compat",
+                                                                  "field":  "constraints.abi_compatibility",
+                                                                  "inferred_value":  "preserve_public_abi",
+                                                                  "rationale":  "Refactoring request did not state whether public API/ABI signatures may break.",
+                                                                  "impact":  "high",
+                                                                  "status":  {
+                                                                                 "state":  "unconfirmed"
+                                                                             },
+                                                                  "options":  [
+                                                                                  "preserve_public_abi",
+                                                                                  "breaking_abi_allowed (greenfield simplification)"
+                                                                              ]
+                                                              }
+                                                          ],
+                                        "can_proceed_automatically":  false
+                                    },
+                    "analysis":  {
+                                     "contract_id":  "rate-guard-refactor-initial",
+                                     "conflicts":  [
+                                                       {
+                                                           "code":  "no-alloc-vs-dynamic-collections",
+                                                           "severity":  "error",
+                                                           "message":  "NoHeapAlloc forbids heap allocation while DynamicCollectionsRequired requires heap-backed dynamic collections",
+                                                           "involved_constraints":  [
+                                                                                        "no_heap_alloc",
+                                                                                        "dynamic_collections_required"
+                                                                                    ]
+                                                       },
+                                                       {
+                                                           "code":  "single-thread-vs-parallel",
+                                                           "severity":  "error",
+                                                           "message":  "SingleThreadedOnly forbids multi-threaded execution while ParallelExecutionRequired mandates parallelism",
+                                                           "involved_constraints":  [
+                                                                                        "single_threaded_only",
+                                                                                        "parallel_execution_required"
+                                                                                    ]
+                                                       }
+                                                   ],
+                                     "has_blocking_conflicts":  true,
+                                     "simplification":  {
+                                                            "original_steps":  8,
+                                                            "simplified_steps":  5,
+                                                            "steps_eliminated":  3,
+                                                            "simplified_pipeline":  [
+                                                                                        {
+                                                                                            "step":  "parse_input",
+                                                                                            "format":  "kv_semicolon"
+                                                                                        },
+                                                                                        {
+                                                                                            "step":  "validate_schema"
+                                                                                        },
+                                                                                        {
+                                                                                            "step":  "normalize_data"
+                                                                                        },
+                                                                                        {
+                                                                                            "step":  "transform",
+                                                                                            "name":  "rate_limit",
+                                                                                            "idempotent":  true
+                                                                                        },
+                                                                                        {
+                                                                                            "step":  "serialize_output",
+                                                                                            "format":  "structured_result"
+                                                                                        }
+                                                                                    ],
+                                                            "rules_applied":  [
+                                                                                  "collapse-adjacent-idempotent-transform",
+                                                                                  "collapse-adjacent-normalize-data",
+                                                                                  "collapse-adjacent-validate-schema"
+                                                                              ]
+                                                        },
+                                     "elapsed_us":  2907
+                                 }
+                }
+}

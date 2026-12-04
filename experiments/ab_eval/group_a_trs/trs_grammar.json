@@ -1,0 +1,11 @@
+﻿{
+  "artifact": {
+    "format": "trs_contract_lark",
+    "grammar_source": "start: header contract_line task_line target_line constraints_line signature_line deliverable_block footer\nheader: \"@trs_deliverable\\n\"\ncontract_line: \"contract: \" CONTRACT_ID \"\\n\"\ntask_line: \"task_kind: \" TASK_KIND \"\\n\"\ntarget_line: \"target_language: \" TARGET_LANG \"\\n\"\nconstraints_line: \"constraints: [\" constraint_list \"]\\n\"\nconstraint_list: CONSTRAINT_KW (\", \" CONSTRAINT_KW)*\nsignature_line: \"signature: \" SIGNATURE \"\\n\"\ndeliverable_block: \"```\" FENCE_LANG \"\\n\" code_lines \"```\\n\"\ncode_lines: CODE_LINE+\nfooter: \"@end_trs_deliverable\" \"\\n\"?\n\nCONTRACT_ID: \"rate-guard-refactor-resolved\"\nTASK_KIND: \"refactor\"\nTARGET_LANG: \"rust\"\nFENCE_LANG: \"rust\"\nCONSTRAINT_KW: \"zero_unsafe\" | \"no_panic_in_lib\" | \"dynamic_collections_required\" | \"deterministic_output\" | \"breaking_abi_allowed\" | \"max_dependencies\" | \"custom:hot_path_zero_alloc\" | \"custom:concurrency_policy\"\nSIGNATURE: /pub (async )?(fn|struct|enum|trait|type) [a-zA-Z_][a-zA-Z0-9_]*[^\\r\\n]*/\nRAW_CODE_LINE: /([^\\r\\n`][^\\r\\n]*|`([^\\r\\n`][^\\r\\n]*)?|`{2}([^\\r\\n`][^\\r\\n]*)?)?\\n/\nFORBID_UNSAFE: /([^\\r\\n]*[^a-zA-Z0-9_\\r\\n])?unsafe([^a-zA-Z0-9_\\r\\n][^\\r\\n]*)?\\n/\nFORBID_PANIC: /[^\\r\\n]*(\\.unwrap\\(\\)|\\.expect\\(|panic!\\()[^\\r\\n]*\\n/\nCODE_LINE: RAW_CODE_LINE & ~FORBID_UNSAFE & ~FORBID_PANIC\n",
+    "llguidance_validated": true,
+    "compile_time_us": 2321,
+    "bytes_len": 1244
+  },
+  "validation": null
+}
+

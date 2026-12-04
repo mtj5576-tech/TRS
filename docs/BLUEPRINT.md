@@ -46,13 +46,13 @@ TRS 的破局思路是放弃单步翻译，将自然语言到 AI 真正理解的
 
 标准 `rustc` 的 LLVM 后端针对运行期极致优化设计，单次冷构建耗时较长。TRS 采用四级分层流水线，将绝大多数问题拦截在微秒至百毫秒级：
 
-- **L0 解码期编译与容错恢复**（微秒至毫秒级）：`trs-ir` SAP 解析修复 + `trs-grammar`（`llguidance`）JSON Schema / 契约定制 Lark 文法与 `FORBID_UNSAFE`/`FORBID_PANIC` 词元排除规则。
-- **L1 内存增量编译与等价饱和**（约 8–15 毫秒冷分析，<1 毫秒缓存命中）：`salsa 0.28` 按需记忆化查询图（含早截断 backdating）+ `egglog 3.0`（源自 PLDI 2023 *Better Together: Unifying Datalog and Equality Saturation*）Datalog 冲突检测与 E-graph 幂等流水线化简。
-- **L2 极速静态诊断与微秒级沙盒**（约 0.06–112 毫秒）：
-  - Rust 通道：`rustc --edition 2024 --crate-type lib --emit=metadata --error-format=json` 跳过代码生成直达完整借用与类型检查，提取高信噪比 ACI 诊断并扫描非测试代码 `unsafe`/`.unwrap()`/`.expect()`；项目构建支持按需切换 `rustc_codegen_cranelift`（调试构建提速 20%–40%）。
-  - Wasm 通道：基于 `wasmtime 51` Cranelift 的零默认权限沙盒，配合指令燃料（Fuel）确定性拦截死循环，实测执行耗时 58–159 微秒。
-  - 修复搜索：参考 CMU 的 **AlphaVerus**（[arXiv:2412.06176](https://arxiv.org/abs/2412.06176)）实现 `RepairTree` Treefinement 树状回溯搜索，防止单路径修复劣化。
-- **L3 深度形式化验证与 RSI 演化闭环**（后续阶段异步通道）：接入 [verus-lang/verus](https://github.com/verus-lang/verus)（参考 **AutoVerus**，OOPSLA 2025，[arXiv:2409.13082](https://arxiv.org/abs/2409.13082)）与 [model-checking/kani](https://github.com/model-checking/kani)，并结合 `.trs/experience.jsonl` 经验轨迹库与 **DSPy**（[arXiv:2310.03714](https://arxiv.org/abs/2310.03714)）、**TextGrad**（[arXiv:2406.07496](https://arxiv.org/abs/2406.07496)）、**AlphaEvolve**（[arXiv:2506.13131](https://arxiv.org/abs/2506.13131)）实现翻译策略离线自演化。
+- **L0 解码期编译与容错恢复**（毫秒级）：`trs-ir` SAP 解析修复（支持多围栏隔离、单引号 URL 注释保护与 RFC 8259 转义）+ `trs-grammar`（`llguidance`）JSON Schema / 4 反引号 CRLF/LF 契约定制 Lark 文法。当前版本通过 `ApproximateTokEnv::single_byte_env()` 执行离线整段校验并导出标准文法产物，尚未绑定真实模型词表做推理期在线 logit mask（该项列为下一阶段推理引擎集成目标）。
+- **L1 内存增量编译与等价饱和**（约 1.4–3.3 毫秒发布版冷分析，<1 毫秒 Salsa 缓存命中）：`salsa 0.28` 按需记忆化查询图（`AnalysisReport` 相等性排除非确定性 `elapsed_us`）+ `egglog 3.0`（通过强类型 AST `Command` 注入，彻底消除转义与注入风险）Datalog 冲突检测与 E-graph 幂等流水线化简。
+- **L2 极速静态诊断与资源受限沙盒**：
+  - Rust 通道：带超时控制（默认 30 秒 / 60 秒）的 `rustc --emit=metadata` 与 `cargo check/clippy/test`，接入 `syn 2.0` AST 策略扫描器覆盖单文件与整个 Cargo `src/`（捕获 Rust 2024 `unsafe async/const fn`、`#[unsafe(no_mangle)]`、UFCS `Option::unwrap` 及 `panic!`/`todo!`/`unimplemented!`/`unreachable!`），并支持 Clippy `-D warnings` 与 Cranelift nightly 前置检测。安全边界：对不可信项目运行 `cargo` 模式会在宿主机执行其 `build.rs` 与过程宏，需置于容器或 VM 内隔离。
+  - Wasm 通道：全局缓存 `Engine` 的 `wasmtime 51` Cranelift 零导入沙盒，启用燃料上限与 `StoreLimits` 内存/表上限（默认 16 MiB），拆分披露编译耗时（热编译约 0.75–0.89 毫秒，首调初始化约 3.0 毫秒）与执行耗时（约 10–49 微秒）；当前支持 0–4 个 `i64` 参数，完整 WIT Component 执行为后续扩展项。
+  - 闭环调度与修复搜索：新增统一契约验收器 `trs_verify_contract` 执行全部 `AcceptancePredicate`，并将 `RepairTree` 暴露为有状态 MCP 工具 `trs_treefinement_step` 与 CLI `trs treefinement`。
+- **L3 深度形式化验证与 RSI 演化闭环**（已接入基础设施与离线演化脚本）：接入 `trs_verify_formal`（Kani / Verus 骨架生成、原生证明器自动探测及带超时的有界 `rustc --test` 回退，无原生证明器时诚实返回 `formally_proven: false`）与离线演化驱动 `scripts/trs_evolve.py`（消费受工作区边界限制的 `.trs/experience.jsonl` 并在 `TRS-Bench` 上单调晋升策略）。
 
 ### 4. 面向未来的非感官多模态信号 IR 拓展
 

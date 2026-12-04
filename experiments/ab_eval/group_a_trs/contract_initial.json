@@ -1,0 +1,46 @@
+{
+  "id": "rate-guard-refactor-initial",
+  "title": "Refactor legacy Python rate limiter to standalone Rust rate_guard crate and WAT sandbox kernel",
+  "raw_intent": "Refactor legacy_rate_limiter.py into a clean, minimal, rock-solid standalone Rust library crate named rate_guard plus refill_tokens.wat. Enforce zero unsafe, no unwrap/expect in non-test library code, structured Result errors. Hot path requires zero heap allocation while dynamically storing arbitrary new tenant states, and guarantees single-threaded deterministic execution while supporting concurrent shared mutable access across threads. Pipeline: parse config -> validate schema -> validate schema -> normalize data -> normalize data -> rate-limit transform (idempotent) -> rate-limit transform (idempotent) -> serialize output.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "python",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "rate_guard"
+    ]
+  },
+  "constraints": [
+    { "kind": "zero_unsafe" },
+    { "kind": "no_panic_in_lib" },
+    { "kind": "no_heap_alloc" },
+    { "kind": "dynamic_collections_required" },
+    { "kind": "single_threaded_only" },
+    { "kind": "parallel_execution_required" },
+    { "kind": "shared_mutable_across_threads" },
+    { "kind": "deterministic_output" }
+  ],
+  "pipeline": [
+    { "step": "parse_input", "format": "kv_semicolon" },
+    { "step": "validate_schema" },
+    { "step": "validate_schema" },
+    { "step": "normalize_data" },
+    { "step": "normalize_data" },
+    { "step": "transform", "name": "rate_limit", "idempotent": true },
+    { "step": "transform", "name": "rate_limit", "idempotent": true },
+    { "step": "serialize_output", "format": "structured_result" }
+  ],
+  "assumptions": [],
+  "acceptance": [
+    { "predicate": "zero_unwrap_in_lib" },
+    {
+      "predicate": "wasm_exec_equals",
+      "export_fn": "refill_tokens",
+      "args": [10, 100, 2500, 20],
+      "expected": 60,
+      "fuel_limit": 100000
+    }
+  ]
+}

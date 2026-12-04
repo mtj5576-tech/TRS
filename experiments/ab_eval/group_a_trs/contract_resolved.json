@@ -1,0 +1,115 @@
+{
+  "id": "rate-guard-refactor-resolved",
+  "title": "Refactor legacy Python rate limiter to standalone Rust rate_guard crate and WAT sandbox kernel (Resolved Contract)",
+  "raw_intent": "Refactor legacy_rate_limiter.py into standalone Rust library crate rate_guard plus fuel-bounded refill_tokens.wat. Enforce #![forbid(unsafe_code)], zero unwrap/expect in non-test library code, structured Result errors, zero-heap-alloc pure compute_refill hot path separated from heap-backed deterministic BTreeMap tenant registry, exclusive-&mut Send+Sync core for deterministic execution with external or Mutex concurrency composability, and Egglog-simplified 5-step pipeline.",
+  "agency_level": "h2_confirm_high_risk",
+  "task": {
+    "kind": "refactor",
+    "source_language": "python",
+    "target_language": "rust",
+    "preserve_behavior": true,
+    "target_modules": [
+      "rate_guard"
+    ]
+  },
+  "constraints": [
+    { "kind": "zero_unsafe" },
+    { "kind": "no_panic_in_lib" },
+    { "kind": "dynamic_collections_required" },
+    { "kind": "deterministic_output" },
+    { "kind": "breaking_abi_allowed" },
+    { "kind": "max_dependencies", "limit": 0 },
+    {
+      "kind": "custom",
+      "key": "hot_path_zero_alloc",
+      "value": "compute_refill_pure_stack_and_allow_borrowing_lookup"
+    },
+    {
+      "kind": "custom",
+      "key": "concurrency_policy",
+      "value": "exclusive_mut_deterministic_core_auto_send_sync"
+    }
+  ],
+  "pipeline": [
+    { "step": "parse_input", "format": "kv_semicolon" },
+    { "step": "validate_schema" },
+    { "step": "normalize_data" },
+    { "step": "transform", "name": "rate_limit", "idempotent": true },
+    { "step": "serialize_output", "format": "structured_result" }
+  ],
+  "assumptions": [
+    {
+      "id": "gap-abi-compat",
+      "field": "constraints.abi_compatibility",
+      "inferred_value": "breaking_abi_allowed",
+      "rationale": "Porting Python LegacyRateLimiter to idiomatic Rust rate_guard defines a new typed Rust public API (RateConfig, parse_config_line, compute_refill, RateLimiter, RateGuardError) while fixing legacy bugs.",
+      "impact": "high",
+      "status": { "state": "confirmed_by_human" },
+      "options": [
+        "preserve_public_abi",
+        "breaking_abi_allowed (greenfield simplification)"
+      ]
+    },
+    {
+      "id": "res-alloc-separation",
+      "field": "constraints.allocation_boundary",
+      "inferred_value": "split_zero_alloc_core_and_heap_registry",
+      "rationale": "Resolves no_heap_alloc vs dynamic_collections_required conflict: compute_refill and refill_tokens.wat execute with zero heap allocation, allow() borrows &str without allocating, and only register() allocates tenant map entries in BTreeMap.",
+      "impact": "high",
+      "status": { "state": "confirmed_by_human" },
+      "options": [
+        "split_zero_alloc_core_and_heap_registry",
+        "fixed_capacity_no_std_array"
+      ]
+    },
+    {
+      "id": "res-threading-policy",
+      "field": "constraints.concurrency_policy",
+      "inferred_value": "exclusive_mut_core_send_sync_composable",
+      "rationale": "Resolves single_threaded_only vs parallel_execution_required/shared_mutable_across_threads: RateLimiter exposes deterministic &mut self methods with zero internal lock overhead while automatically implementing Send + Sync so multi-threaded callers can wrap it in Mutex/RwLock.",
+      "impact": "high",
+      "status": { "state": "confirmed_by_human" },
+      "options": [
+        "exclusive_mut_core_send_sync_composable",
+        "internal_mutex_interior_mutability"
+      ]
+    },
+    {
+      "id": "dom-validation-zero-and-dup",
+      "field": "domain.input_validation",
+      "inferred_value": "reject_zero_cap_rate_burst_cost_and_duplicate_tenants",
+      "rationale": "Directly addresses legacy_rate_limiter.py documented bugs: reject empty tenant, malformed/duplicate/unknown config keys, zero capacity/rate/burst/cost, burst > capacity, duplicate tenant registration, and unknown tenant lookups via structured RateGuardError.",
+      "impact": "medium",
+      "status": { "state": "confirmed_by_human" },
+      "options": [
+        "reject_zero_cap_rate_burst_cost_and_duplicate_tenants",
+        "permissive_legacy_overwrite"
+      ]
+    },
+    {
+      "id": "dom-burst-and-clock-skew",
+      "field": "domain.bucket_semantics",
+      "inferred_value": "clamp_clock_skew_keep_monotonic_last_ms_preserve_tokens_ge_cost",
+      "rationale": "On negative clock skew (now_ms < last_ms), elapsed_ms clamps to 0 and last_ms never retreats; optional burst defaults to capacity; allow checks refilled tokens >= cost preserving legacy behavioral parity.",
+      "impact": "medium",
+      "status": { "state": "confirmed_by_human" },
+      "options": [
+        "clamp_clock_skew_keep_monotonic_last_ms_preserve_tokens_ge_cost",
+        "enforce_cost_le_burst_rejection"
+      ]
+    }
+  ],
+  "acceptance": [
+    { "predicate": "cargo_check_clean" },
+    { "predicate": "clippy_clean", "deny_warnings": true },
+    { "predicate": "unit_tests_pass", "min_tests": 12 },
+    { "predicate": "zero_unwrap_in_lib" },
+    {
+      "predicate": "wasm_exec_equals",
+      "export_fn": "refill_tokens",
+      "args": [10, 100, 2500, 20],
+      "expected": 60,
+      "fuel_limit": 100000
+    }
+  ]
+}

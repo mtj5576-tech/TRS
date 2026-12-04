@@ -1,0 +1,15 @@
+﻿package trs:rate-guard-refactor-resolved@0.1.0;
+
+interface contract {
+    record verification-result {
+        passed: bool,
+        summary: string,
+    }
+
+    /// Behavior-preserving refactored entrypoint (1 modules).
+    execute-refactored: func(payload: string) -> result<string, string>;
+}
+
+world rate-guard-refactor-resolved-sandbox {
+    export contract;
+}

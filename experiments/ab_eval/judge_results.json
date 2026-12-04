@@ -1,0 +1,85 @@
+{
+  "group_a_trs": {
+    "src_files": 1,
+    "src_lines": 729,
+    "external_test_lines": 0,
+    "clippy_ok": true,
+    "cargo_test_ok": true,
+    "cargo_test_summary": [
+      "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+    ],
+    "policy_violations": [],
+    "adversarial_rust_suite": {
+      "exit_code": 0,
+      "summary": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ],
+      "stderr_tail": []
+    },
+    "wat_passed": 10,
+    "wat_total": 10,
+    "wat_max_fuel": 106,
+    "wat_avg_us": 20.9,
+    "wat_failures": [],
+    "telemetry": {
+      "steps": 54,
+      "tool_calls": 30,
+      "uncached_input_tokens": 117088,
+      "cache_read_tokens": 1368874,
+      "output_tokens": 49801,
+      "first_ts": "2026-12-03T21:59:36Z",
+      "last_ts": "2026-12-03T22:08:32Z"
+    },
+    "machine_verifiable_artifacts": {
+      "intent_contract_ir": true,
+      "egglog_conflict_proof": true,
+      "l0_llguidance_grammar": true,
+      "wit_contract": true,
+      "experience_jsonl": true
+    }
+  },
+  "group_b_baseline": {
+    "src_files": 5,
+    "src_lines": 728,
+    "external_test_lines": 480,
+    "clippy_ok": true,
+    "cargo_test_ok": true,
+    "cargo_test_summary": [
+      "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+    ],
+    "policy_violations": [],
+    "adversarial_rust_suite": {
+      "exit_code": 0,
+      "summary": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ],
+      "stderr_tail": []
+    },
+    "wat_passed": 10,
+    "wat_total": 10,
+    "wat_max_fuel": 112,
+    "wat_avg_us": 22.6,
+    "wat_failures": [],
+    "telemetry": {
+      "steps": 39,
+      "tool_calls": 23,
+      "uncached_input_tokens": 109294,
+      "cache_read_tokens": 940463,
+      "output_tokens": 61540,
+      "first_ts": "2026-12-03T21:59:37Z",
+      "last_ts": "2026-12-03T22:09:33Z"
+    },
+    "machine_verifiable_artifacts": {
+      "intent_contract_ir": false,
+      "egglog_conflict_proof": false,
+      "l0_llguidance_grammar": false,
+      "wit_contract": false,
+      "experience_jsonl": false
+    }
+  }
+}

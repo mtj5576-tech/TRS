@@ -1,0 +1,44 @@
+﻿{
+  "sap_repairs": [],
+  "assumptions": {
+    "contract_id": "rate-guard-refactor-resolved",
+    "agency_level": "h2_confirm_high_risk",
+    "total_assumptions": 5,
+    "blocking_questions": [],
+    "detected_gaps": [],
+    "can_proceed_automatically": true
+  },
+  "analysis": {
+    "contract_id": "rate-guard-refactor-resolved",
+    "conflicts": [],
+    "has_blocking_conflicts": false,
+    "simplification": {
+      "original_steps": 5,
+      "simplified_steps": 5,
+      "steps_eliminated": 0,
+      "simplified_pipeline": [
+        {
+          "step": "parse_input",
+          "format": "kv_semicolon"
+        },
+        {
+          "step": "validate_schema"
+        },
+        {
+          "step": "normalize_data"
+        },
+        {
+          "step": "transform",
+          "name": "rate_limit",
+          "idempotent": true
+        },
+        {
+          "step": "serialize_output",
+          "format": "structured_result"
+        }
+      ],
+      "rules_applied": []
+    },
+    "elapsed_us": 2924
+  }
+}

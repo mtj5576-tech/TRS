@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "generation": 1,
+  "parent_generation": 0,
+  "fitness_score": 0.945,
+  "agency_default": "h2_confirm_high_risk",
+  "formal_prover_preference": "kani",
+  "treefinement_weights": {
+    "failed_base": 1000,
+    "error_weight": 100,
+    "policy_weight": 50,
+    "warning_weight": 1
+  },
+  "sap_custom_aliases": {
+    "py3": "python",
+    "rust2024": "rust",
+    "wasm32": "wasm_wat",
+    "strict": "h2_confirm_high_risk"
+  },
+  "recurring_gap_prompts": [
+    "Always declare explicit acceptance predicates (cargo_check_clean, unit_tests_pass, or wasm_exec_equals).",
+    "Always declare unsafe_policy and panic_policy on Rust library refactoring contracts.",
+    "Resolve mutually exclusive memory/threading/ABI constraints at L1 Egglog before code generation."
+  ],
+  "learned_lessons": [
+    "Resolved no_heap_alloc vs dynamic_collections_required by isolating pure stack u128 compute_refill and borrowing BTreeMap lookup from heap-backed tenant registration.",
+    "Resolved single_threaded_only vs parallel_execution_required/shared_mutable_across_threads via deterministic &mut self core implementing Send + Sync for external Mutex composition.",
+    "Adopted Egglog 8->5 idempotent pipeline simplification (eliminated duplicate validate_schema, normalize_data, and idempotent rate_limit transform).",
+    "Explicitly confirmed breaking_abi_allowed to close H2 blocking gap-abi-compat.",
+    "Added standalone [workspace] table in rate_guard/Cargo.toml to prevent parent Cargo workspace hijacking.",
+    "Used quotient-remainder headroom decomposition in refill_tokens.wat for overflow-free exact i64 arithmetic across full signed 64-bit domain."
+  ]
+}

@@ -1,7 +1,8 @@
 use std::collections::HashSet;
+use std::io::Read as _;
 use std::path::Path;
-use std::process::Command;
-use std::time::Instant;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,6 +10,22 @@ use tempfile::TempDir;
 use trs_ir::{AcceptancePredicate, HardConstraint, IntentContract};
 
 use crate::error::VerifierError;
+pub use crate::policy_ast::{
+    PolicyScanReport, PolicyViolation, PolicyViolationKind, scan_rust_policy,
+    scan_rust_project_policy,
+};
+
+/// Default timeout for standalone `rustc` invocations (30 seconds).
+pub const DEFAULT_RUSTC_TIMEOUT_MS: u64 = 30_000;
+
+/// Default timeout for Cargo verification invocations (60 seconds).
+pub const DEFAULT_CARGO_TIMEOUT_MS: u64 = 60_000;
+
+const CRANELIFT_PROBE_TIMEOUT_MS: u64 = 10_000;
+
+const fn default_true() -> bool {
+    true
+}
 
 /// Rust verification execution mode for the L2 high-SNR compiler verifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -37,78 +54,26 @@ pub struct AciDiagnostic {
     pub suggestion: Option<String>,
 }
 
-/// Category of static Rust safety policy violation detected in non-test code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PolicyViolationKind {
-    UnwrapCall,
-    ExpectCall,
-    UnsafeCode,
-}
-
-/// A single static safety policy violation with 1-based line number and source excerpt.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PolicyViolation {
-    pub kind: PolicyViolationKind,
-    pub line: u32,
-    pub snippet: String,
-}
-
-/// Result of scanning Rust source for non-test `.unwrap()`, `.expect(`, and `unsafe` usage.
+/// Structured options controlling project-level Rust verification via
+/// [`verify_rust_project_with_options`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PolicyScanReport {
-    pub unwrap_lines: Vec<u32>,
-    pub expect_lines: Vec<u32>,
-    pub unsafe_lines: Vec<u32>,
-    pub violations: Vec<PolicyViolation>,
+#[allow(clippy::struct_excessive_bools)]
+pub struct RustProjectVerifyOptions {
+    pub mode: RustCheckMode,
+    #[serde(default)]
+    pub use_cranelift: bool,
+    #[serde(default = "default_true")]
+    pub enforce_no_unwrap: bool,
+    #[serde(default = "default_true")]
+    pub enforce_zero_unsafe: bool,
+    #[serde(default)]
+    pub clippy_deny_warnings: bool,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
-impl PolicyScanReport {
-    /// Returns `true` if any non-test `.unwrap()` or `.expect(` call was detected.
-    pub fn has_unwrap_or_expect(&self) -> bool {
-        !self.unwrap_lines.is_empty() || !self.expect_lines.is_empty()
-    }
-
-    /// Returns `true` if any non-test `unsafe` construct was detected.
-    pub fn has_unsafe(&self) -> bool {
-        !self.unsafe_lines.is_empty()
-    }
-
-    /// Formats policy violations according to the active enforcement flags.
-    pub fn format_violations(
-        &self,
-        enforce_no_unwrap: bool,
-        enforce_zero_unsafe: bool,
-    ) -> Vec<String> {
-        let mut messages = Vec::new();
-        for violation in &self.violations {
-            match violation.kind {
-                PolicyViolationKind::UnwrapCall if enforce_no_unwrap => {
-                    messages.push(format!(
-                        "line {}: forbidden `.unwrap()` in non-test code (ZeroUnwrapInLib): {}",
-                        violation.line, violation.snippet
-                    ));
-                }
-                PolicyViolationKind::ExpectCall if enforce_no_unwrap => {
-                    messages.push(format!(
-                        "line {}: forbidden `.expect(...)` in non-test code (ZeroUnwrapInLib): {}",
-                        violation.line, violation.snippet
-                    ));
-                }
-                PolicyViolationKind::UnsafeCode if enforce_zero_unsafe => {
-                    messages.push(format!(
-                        "line {}: forbidden `unsafe` in non-test code (ZeroUnsafe): {}",
-                        violation.line, violation.snippet
-                    ));
-                }
-                _ => {}
-            }
-        }
-        messages
-    }
-}
-
-/// Structured verification result produced by [`verify_rust_snippet`] or [`verify_rust_project`].
+/// Structured verification result produced by [`verify_rust_snippet`],
+/// [`verify_rust_project`], or [`verify_rust_project_with_options`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustVerificationReport {
     pub passed: bool,
@@ -118,6 +83,8 @@ pub struct RustVerificationReport {
     pub diagnostics: Vec<AciDiagnostic>,
     pub policy_violations: Vec<String>,
     pub elapsed_ms: u64,
+    #[serde(default)]
+    pub tests_passed: Option<u32>,
 }
 
 /// Derives `(enforce_no_unwrap, enforce_zero_unsafe)` policy flags from a [`trs_ir::IntentContract`].
@@ -137,19 +104,136 @@ pub fn policy_flags_from_contract(contract: &IntentContract) -> (bool, bool) {
     (enforce_no_unwrap, enforce_zero_unsafe)
 }
 
-/// Statically scans Rust source for non-test `.unwrap()`, `.expect(`, and `unsafe` occurrences,
-/// skipping comments, string literals, and `#[cfg(test)]` / `#[test]` blocks.
-pub fn scan_rust_policy(source: &str) -> PolicyScanReport {
-    let mut scanner = PolicyScanner::new(source);
-    scanner.scan();
-    scanner.into_report()
+/// Spawns a subprocess with piped `stdout` and `stderr`, drains both streams concurrently on
+/// background reader threads to prevent OS pipe buffer deadlocks, and terminates the process
+/// with [`VerifierError::Timeout`] if it exceeds `timeout_ms`.
+pub fn run_command_with_timeout(
+    cmd: &mut Command,
+    command_label: &str,
+    timeout_ms: u64,
+) -> Result<Output, VerifierError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|source| VerifierError::CommandSpawn {
+        program: command_label.to_owned(),
+        source,
+    })?;
+
+    let stdout_handle = child.stdout.take().map(|mut reader| {
+        std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            reader.read_to_end(&mut buf)?;
+            Ok(buf)
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut reader| {
+        std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            reader.read_to_end(&mut buf)?;
+            Ok(buf)
+        })
+    });
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let poll_interval = Duration::from_millis(10);
+
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(VerifierError::Timeout {
+                command: command_label.to_owned(),
+                timeout_ms,
+            });
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        std::thread::sleep(remaining.min(poll_interval));
+    };
+
+    let stdout = join_pipe_reader(stdout_handle, "stdout")?;
+    let stderr = join_pipe_reader(stderr_handle, "stderr")?;
+
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
-/// Verifies a single Rust library snippet using fast `rustc --emit=metadata` plus static policy scanning.
+fn join_pipe_reader(
+    handle: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+    stream_name: &str,
+) -> Result<Vec<u8>, VerifierError> {
+    let Some(handle) = handle else {
+        return Ok(Vec::new());
+    };
+    match handle.join() {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(err)) => Err(VerifierError::Io(err)),
+        Err(_) => Err(VerifierError::Io(std::io::Error::other(format!(
+            "{stream_name} reader thread panicked"
+        )))),
+    }
+}
+
+/// Preflight check ensuring the active `rustc` toolchain is a nightly compiler capable of
+/// accepting `-Zcodegen-backend=cranelift` (with `rustc-codegen-cranelift-preview`).
+pub fn verify_cranelift_supported() -> Result<(), VerifierError> {
+    verify_cranelift_supported_in(None)
+}
+
+fn verify_cranelift_supported_in(working_dir: Option<&Path>) -> Result<(), VerifierError> {
+    let mut cmd = Command::new("rustc");
+    cmd.arg("--version");
+    if let Some(dir) = working_dir {
+        cmd.current_dir(dir);
+    }
+
+    let output = run_command_with_timeout(&mut cmd, "rustc", CRANELIFT_PROBE_TIMEOUT_MS)?;
+    let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+    let version = stdout.trim();
+
+    if output.status.success() && version.contains("nightly") {
+        Ok(())
+    } else {
+        let reported = if version.is_empty() {
+            "unknown".to_owned()
+        } else {
+            version.to_owned()
+        };
+        Err(VerifierError::UnsupportedToolchain {
+            message: format!(
+                "Cranelift codegen backend (`-Zcodegen-backend=cranelift`) requires a nightly Rust toolchain with the `rustc-codegen-cranelift-preview` component; active toolchain is `{reported}`"
+            ),
+        })
+    }
+}
+
+/// Verifies a single Rust library snippet using fast `rustc --emit=metadata` plus AST policy scanning.
 pub fn verify_rust_snippet(
     source: &str,
     enforce_no_unwrap: bool,
     enforce_zero_unsafe: bool,
+) -> Result<RustVerificationReport, VerifierError> {
+    verify_rust_snippet_with_timeout(
+        source,
+        enforce_no_unwrap,
+        enforce_zero_unsafe,
+        DEFAULT_RUSTC_TIMEOUT_MS,
+    )
+}
+
+pub(crate) fn verify_rust_snippet_with_timeout(
+    source: &str,
+    enforce_no_unwrap: bool,
+    enforce_zero_unsafe: bool,
+    timeout_ms: u64,
 ) -> Result<RustVerificationReport, VerifierError> {
     let start = Instant::now();
 
@@ -160,8 +244,8 @@ pub fn verify_rust_snippet(
     let snippet_path = temp_dir.path().join("snippet.rs");
     std::fs::write(&snippet_path, source)?;
 
-    let output = Command::new("rustc")
-        .arg("--edition")
+    let mut cmd = Command::new("rustc");
+    cmd.arg("--edition")
         .arg("2024")
         .arg("--crate-type")
         .arg("lib")
@@ -171,12 +255,9 @@ pub fn verify_rust_snippet(
         .arg("--error-format=json")
         .arg("--out-dir")
         .arg(temp_dir.path())
-        .arg(&snippet_path)
-        .output()
-        .map_err(|source_err| VerifierError::CommandSpawn {
-            program: "rustc".to_owned(),
-            source: source_err,
-        })?;
+        .arg(&snippet_path);
+
+    let output = run_command_with_timeout(&mut cmd, "rustc", timeout_ms)?;
 
     let elapsed_ms = duration_to_millis(start);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -200,17 +281,44 @@ pub fn verify_rust_snippet(
         diagnostics,
         policy_violations,
         elapsed_ms,
+        tests_passed: None,
     })
 }
 
-/// Verifies a Rust project directory (or standalone `.rs` file for [`RustCheckMode::EmitMetadata`]).
-///
-/// When `use_cranelift` is `true`, sets `RUSTFLAGS` to include `-Zcodegen-backend=cranelift`
-/// as an opt-in acceleration toggle.
+/// Verifies a Rust project directory (or standalone `.rs` file for [`RustCheckMode::EmitMetadata`])
+/// with default safety policy enforcement (`enforce_no_unwrap: true`, `enforce_zero_unsafe: true`,
+/// `clippy_deny_warnings: false`, `timeout_ms: None`).
 pub fn verify_rust_project(
     project_dir: &Path,
     mode: RustCheckMode,
     use_cranelift: bool,
+) -> Result<RustVerificationReport, VerifierError> {
+    verify_rust_project_with_options(
+        project_dir,
+        &RustProjectVerifyOptions {
+            mode,
+            use_cranelift,
+            enforce_no_unwrap: true,
+            enforce_zero_unsafe: true,
+            clippy_deny_warnings: false,
+            timeout_ms: None,
+        },
+    )
+}
+
+/// Verifies a Rust project directory (or standalone `.rs` file for [`RustCheckMode::EmitMetadata`])
+/// using explicit policy, Clippy, Cranelift, and timeout options.
+pub fn verify_rust_project_with_options(
+    project_dir: &Path,
+    options: &RustProjectVerifyOptions,
+) -> Result<RustVerificationReport, VerifierError> {
+    verify_rust_project_with_options_and_env(project_dir, options, &[])
+}
+
+pub(crate) fn verify_rust_project_with_options_and_env(
+    project_dir: &Path,
+    options: &RustProjectVerifyOptions,
+    extra_env: &[(&str, &str)],
 ) -> Result<RustVerificationReport, VerifierError> {
     if !project_dir.exists() {
         return Err(VerifierError::InvalidRequest {
@@ -218,30 +326,53 @@ pub fn verify_rust_project(
         });
     }
 
-    if mode == RustCheckMode::EmitMetadata {
-        return verify_metadata_path(project_dir);
+    if options.mode == RustCheckMode::EmitMetadata {
+        return verify_metadata_path(
+            project_dir,
+            options.enforce_no_unwrap,
+            options.enforce_zero_unsafe,
+            options.timeout_ms.unwrap_or(DEFAULT_RUSTC_TIMEOUT_MS),
+        );
     }
 
     if !project_dir.is_dir() {
         return Err(VerifierError::InvalidRequest {
             reason: format!(
-                "Cargo verification mode {mode:?} requires a project directory, got: {}",
+                "Cargo verification mode {:?} requires a project directory, got: {}",
+                options.mode,
                 project_dir.display()
             ),
         });
     }
 
+    if options.use_cranelift {
+        verify_cranelift_supported_in(Some(project_dir))?;
+    }
+
     let start = Instant::now();
+    let policy_violations = scan_rust_project_policy(
+        project_dir,
+        options.enforce_no_unwrap,
+        options.enforce_zero_unsafe,
+    )?;
+
     let mut cmd = Command::new("cargo");
     cmd.current_dir(project_dir)
         .env("CARGO_TERM_COLOR", "never");
 
-    match mode {
+    for (key, val) in extra_env {
+        cmd.env(key, val);
+    }
+
+    match options.mode {
         RustCheckMode::CargoCheck => {
             cmd.args(["check", "--message-format=json"]);
         }
         RustCheckMode::CargoClippy => {
             cmd.args(["clippy", "--all-targets", "--message-format=json"]);
+            if options.clippy_deny_warnings {
+                cmd.args(["--", "-D", "warnings"]);
+            }
         }
         RustCheckMode::CargoTest => {
             cmd.args(["test", "--message-format=json"]);
@@ -254,16 +385,12 @@ pub fn verify_rust_project(
     }
 
     let existing_rustflags = std::env::var("RUSTFLAGS").ok();
-    if let Some(flags) = build_rustflags(existing_rustflags.as_deref(), use_cranelift) {
+    if let Some(flags) = build_rustflags(existing_rustflags.as_deref(), options.use_cranelift) {
         cmd.env("RUSTFLAGS", flags);
     }
 
-    let output = cmd
-        .output()
-        .map_err(|source_err| VerifierError::CommandSpawn {
-            program: "cargo".to_owned(),
-            source: source_err,
-        })?;
+    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_CARGO_TIMEOUT_MS);
+    let output = run_command_with_timeout(&mut cmd, "cargo", timeout_ms)?;
 
     let elapsed_ms = duration_to_millis(start);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -277,20 +404,29 @@ pub fn verify_rust_project(
         error_count = 1;
     }
 
-    let passed = output.status.success() && error_count == 0;
+    let tests_passed = (options.mode == RustCheckMode::CargoTest)
+        .then(|| parse_cargo_test_passed_count(&stdout, &stderr));
+
+    let passed = output.status.success() && error_count == 0 && policy_violations.is_empty();
 
     Ok(RustVerificationReport {
         passed,
-        mode,
+        mode: options.mode,
         error_count,
         warning_count,
         diagnostics,
-        policy_violations: Vec::new(),
+        policy_violations,
         elapsed_ms,
+        tests_passed,
     })
 }
 
-fn verify_metadata_path(path: &Path) -> Result<RustVerificationReport, VerifierError> {
+fn verify_metadata_path(
+    path: &Path,
+    enforce_no_unwrap: bool,
+    enforce_zero_unsafe: bool,
+    timeout_ms: u64,
+) -> Result<RustVerificationReport, VerifierError> {
     if !path.is_file() {
         return Err(VerifierError::InvalidRequest {
             reason: "EmitMetadata requires a single Rust source file or verify_rust_snippet; use CargoCheck, CargoClippy, or CargoTest for a Cargo project directory".to_owned(),
@@ -298,10 +434,17 @@ fn verify_metadata_path(path: &Path) -> Result<RustVerificationReport, VerifierE
     }
 
     let start = Instant::now();
+    let policy_violations = if enforce_no_unwrap || enforce_zero_unsafe {
+        let source = std::fs::read_to_string(path)?;
+        scan_rust_policy(&source).format_violations(enforce_no_unwrap, enforce_zero_unsafe)
+    } else {
+        Vec::new()
+    };
+
     let temp_dir = TempDir::new()?;
 
-    let output = Command::new("rustc")
-        .arg("--edition")
+    let mut cmd = Command::new("rustc");
+    cmd.arg("--edition")
         .arg("2024")
         .arg("--crate-type")
         .arg("lib")
@@ -311,12 +454,9 @@ fn verify_metadata_path(path: &Path) -> Result<RustVerificationReport, VerifierE
         .arg("--error-format=json")
         .arg("--out-dir")
         .arg(temp_dir.path())
-        .arg(path)
-        .output()
-        .map_err(|source_err| VerifierError::CommandSpawn {
-            program: "rustc".to_owned(),
-            source: source_err,
-        })?;
+        .arg(path);
+
+    let output = run_command_with_timeout(&mut cmd, "rustc", timeout_ms)?;
 
     let elapsed_ms = duration_to_millis(start);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -330,7 +470,7 @@ fn verify_metadata_path(path: &Path) -> Result<RustVerificationReport, VerifierE
         error_count = 1;
     }
 
-    let passed = output.status.success() && error_count == 0;
+    let passed = output.status.success() && error_count == 0 && policy_violations.is_empty();
 
     Ok(RustVerificationReport {
         passed,
@@ -338,9 +478,31 @@ fn verify_metadata_path(path: &Path) -> Result<RustVerificationReport, VerifierE
         error_count,
         warning_count,
         diagnostics,
-        policy_violations: Vec::new(),
+        policy_violations,
         elapsed_ms,
+        tests_passed: None,
     })
+}
+
+pub(crate) fn parse_cargo_test_passed_count(stdout: &str, stderr: &str) -> u32 {
+    let mut total = 0u32;
+    for line in stdout.lines().chain(stderr.lines()) {
+        let clean = strip_ansi(line);
+        let trimmed = clean.trim();
+        if let Some(after_ok) = trimmed
+            .strip_prefix("test result:")
+            .and_then(|rest| rest.trim_start().strip_prefix("ok."))
+        {
+            let mut parts = after_ok.split_whitespace();
+            if let (Some(count_str), Some(label)) = (parts.next(), parts.next())
+                && label.starts_with("passed")
+                && let Ok(count) = count_str.parse::<u32>()
+            {
+                total = total.saturating_add(count);
+            }
+        }
+    }
+    total
 }
 
 pub(crate) fn build_rustflags(existing: Option<&str>, use_cranelift: bool) -> Option<String> {
@@ -610,449 +772,4 @@ pub(crate) fn strip_ansi(input: &str) -> String {
     }
 
     out
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrevToken {
-    Other,
-    Dot,
-    DotUnwrap { line: u32 },
-    DotExpect { line: u32 },
-    Unsafe { line: u32 },
-}
-
-struct PolicyScanner<'a> {
-    source: &'a str,
-    bytes: &'a [u8],
-    lines: Vec<&'a str>,
-    pos: usize,
-    line: u32,
-    brace_depth: usize,
-    pending_test_attr: bool,
-    test_block_depth: Option<usize>,
-    prev: PrevToken,
-    violations: Vec<PolicyViolation>,
-}
-
-impl<'a> PolicyScanner<'a> {
-    fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            bytes: source.as_bytes(),
-            lines: source.lines().collect(),
-            pos: 0,
-            line: 1,
-            brace_depth: 0,
-            pending_test_attr: false,
-            test_block_depth: None,
-            prev: PrevToken::Other,
-            violations: Vec::new(),
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn peek_at(&self, offset: usize) -> Option<u8> {
-        self.pos
-            .checked_add(offset)
-            .and_then(|idx| self.bytes.get(idx).copied())
-    }
-
-    fn advance(&mut self) -> Option<u8> {
-        let byte = self.bytes.get(self.pos).copied()?;
-        self.pos += 1;
-        if byte == b'\n' {
-            self.line = self.line.saturating_add(1);
-        }
-        Some(byte)
-    }
-
-    fn in_test_code(&self) -> bool {
-        self.test_block_depth.is_some()
-    }
-
-    fn record_violation(&mut self, kind: PolicyViolationKind, line: u32) {
-        if self.in_test_code() {
-            return;
-        }
-        let snippet = line
-            .checked_sub(1)
-            .and_then(|idx| usize::try_from(idx).ok())
-            .and_then(|idx| self.lines.get(idx).copied())
-            .map_or_else(String::new, |s| s.trim().to_owned());
-
-        self.violations.push(PolicyViolation {
-            kind,
-            line,
-            snippet,
-        });
-    }
-
-    fn scan(&mut self) {
-        while let Some(byte) = self.peek() {
-            if byte.is_ascii_whitespace() {
-                self.advance();
-                continue;
-            }
-            if byte == b'/' && self.peek_at(1) == Some(b'/') {
-                self.skip_line_comment();
-                continue;
-            }
-            if byte == b'/' && self.peek_at(1) == Some(b'*') {
-                self.skip_block_comment();
-                continue;
-            }
-            if self.try_skip_string_literal() {
-                self.prev = PrevToken::Other;
-                continue;
-            }
-            if byte == b'\'' {
-                self.skip_char_or_lifetime();
-                self.prev = PrevToken::Other;
-                continue;
-            }
-            if byte == b'#' && (self.peek_at(1) == Some(b'[') || self.peek_at(1) == Some(b'!')) {
-                self.consume_attribute();
-                self.prev = PrevToken::Other;
-                continue;
-            }
-            if is_ident_start(byte) {
-                self.handle_identifier();
-                continue;
-            }
-            self.handle_punctuation(byte);
-        }
-    }
-
-    fn handle_identifier(&mut self) {
-        let ident_line = self.line;
-        if self.peek() == Some(b'r') && self.peek_at(1) == Some(b'#') {
-            self.advance();
-            self.advance();
-            while self.peek().is_some_and(is_ident_continue) {
-                self.advance();
-            }
-            self.prev = PrevToken::Other;
-            return;
-        }
-
-        let start = self.pos;
-        while self.peek().is_some_and(is_ident_continue) {
-            self.advance();
-        }
-        let ident = self.source.get(start..self.pos).unwrap_or("");
-
-        match self.prev {
-            PrevToken::Unsafe { line } if matches!(ident, "fn" | "impl" | "trait" | "extern") => {
-                self.record_violation(PolicyViolationKind::UnsafeCode, line);
-                self.prev = PrevToken::Other;
-            }
-            PrevToken::Dot if ident == "unwrap" => {
-                self.prev = PrevToken::DotUnwrap { line: ident_line };
-            }
-            PrevToken::Dot if ident == "expect" => {
-                self.prev = PrevToken::DotExpect { line: ident_line };
-            }
-            _ if ident == "unsafe" => {
-                self.prev = PrevToken::Unsafe { line: ident_line };
-            }
-            _ => {
-                self.prev = PrevToken::Other;
-            }
-        }
-    }
-
-    fn handle_punctuation(&mut self, byte: u8) {
-        match byte {
-            b'.' => {
-                self.advance();
-                if self.peek() == Some(b'.') {
-                    while self.peek() == Some(b'.') || self.peek() == Some(b'=') {
-                        self.advance();
-                    }
-                    self.prev = PrevToken::Other;
-                } else {
-                    self.prev = PrevToken::Dot;
-                }
-            }
-            b'(' => {
-                self.advance();
-                match self.prev {
-                    PrevToken::DotUnwrap { line } => {
-                        self.record_violation(PolicyViolationKind::UnwrapCall, line);
-                    }
-                    PrevToken::DotExpect { line } => {
-                        self.record_violation(PolicyViolationKind::ExpectCall, line);
-                    }
-                    _ => {}
-                }
-                self.prev = PrevToken::Other;
-            }
-            b'{' => {
-                self.advance();
-                if let PrevToken::Unsafe { line } = self.prev {
-                    self.record_violation(PolicyViolationKind::UnsafeCode, line);
-                }
-                if self.test_block_depth.is_none() && self.pending_test_attr {
-                    self.test_block_depth = Some(self.brace_depth);
-                    self.pending_test_attr = false;
-                }
-                self.brace_depth = self.brace_depth.saturating_add(1);
-                self.prev = PrevToken::Other;
-            }
-            b'}' => {
-                self.advance();
-                self.brace_depth = self.brace_depth.saturating_sub(1);
-                if self.test_block_depth == Some(self.brace_depth) {
-                    self.test_block_depth = None;
-                }
-                self.prev = PrevToken::Other;
-            }
-            b';' => {
-                self.advance();
-                if self.test_block_depth.is_none() {
-                    self.pending_test_attr = false;
-                }
-                self.prev = PrevToken::Other;
-            }
-            _ => {
-                self.advance();
-                self.prev = PrevToken::Other;
-            }
-        }
-    }
-
-    fn skip_line_comment(&mut self) {
-        while let Some(b) = self.advance() {
-            if b == b'\n' {
-                break;
-            }
-        }
-    }
-
-    fn skip_block_comment(&mut self) {
-        self.advance();
-        self.advance();
-        let mut depth = 1usize;
-        while depth > 0 {
-            let Some(b) = self.peek() else {
-                break;
-            };
-            if b == b'/' && self.peek_at(1) == Some(b'*') {
-                self.advance();
-                self.advance();
-                depth += 1;
-            } else if b == b'*' && self.peek_at(1) == Some(b'/') {
-                self.advance();
-                self.advance();
-                depth -= 1;
-            } else {
-                self.advance();
-            }
-        }
-    }
-
-    fn try_skip_string_literal(&mut self) -> bool {
-        let Some(first) = self.peek() else {
-            return false;
-        };
-
-        if first == b'"' {
-            self.skip_quoted_string();
-            return true;
-        }
-
-        if matches!(first, b'b' | b'c') && self.peek_at(1) == Some(b'"') {
-            self.advance();
-            self.skip_quoted_string();
-            return true;
-        }
-
-        if first == b'b' && self.peek_at(1) == Some(b'\'') {
-            self.advance();
-            self.skip_char_or_lifetime();
-            return true;
-        }
-
-        let raw_prefix_len = if first == b'r' {
-            Some(1usize)
-        } else if matches!(first, b'b' | b'c') && self.peek_at(1) == Some(b'r') {
-            Some(2usize)
-        } else {
-            None
-        };
-
-        if let Some(prefix_len) = raw_prefix_len {
-            let mut hashes = 0usize;
-            while self.peek_at(prefix_len + hashes) == Some(b'#') {
-                hashes += 1;
-            }
-            if self.peek_at(prefix_len + hashes) == Some(b'"') {
-                for _ in 0..=(prefix_len + hashes) {
-                    self.advance();
-                }
-                self.skip_raw_string_body(hashes);
-                return true;
-            }
-        }
-
-        false
-    }
-
-    fn skip_quoted_string(&mut self) {
-        self.advance();
-        while let Some(b) = self.advance() {
-            if b == b'\\' {
-                self.advance();
-            } else if b == b'"' {
-                break;
-            }
-        }
-    }
-
-    fn skip_raw_string_body(&mut self, hashes: usize) {
-        while let Some(b) = self.advance() {
-            if b == b'"' {
-                let mut matched = 0usize;
-                while matched < hashes && self.peek_at(matched) == Some(b'#') {
-                    matched += 1;
-                }
-                if matched == hashes {
-                    for _ in 0..hashes {
-                        self.advance();
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
-    fn skip_char_or_lifetime(&mut self) {
-        self.advance();
-        if self.peek() == Some(b'\\') {
-            self.advance();
-            while let Some(b) = self.advance() {
-                if b == b'\'' || b == b'\n' {
-                    break;
-                }
-            }
-            return;
-        }
-
-        if let Some(rest) = self.source.get(self.pos..) {
-            let mut chars = rest.chars();
-            if let Some(first_ch) = chars.next()
-                && first_ch != '\n'
-                && first_ch != '\''
-                && chars.next() == Some('\'')
-            {
-                for _ in 0..=first_ch.len_utf8() {
-                    self.advance();
-                }
-                return;
-            }
-        }
-
-        while self.peek().is_some_and(is_ident_continue) {
-            self.advance();
-        }
-    }
-
-    fn consume_attribute(&mut self) {
-        self.advance();
-        let is_inner = self.peek() == Some(b'!');
-        if is_inner {
-            self.advance();
-        }
-        if self.peek() != Some(b'[') {
-            return;
-        }
-        self.advance();
-
-        let content_start = self.pos;
-        let mut bracket_depth = 1usize;
-        let mut content_end = self.pos;
-
-        while bracket_depth > 0 {
-            let Some(b) = self.peek() else {
-                content_end = self.pos;
-                break;
-            };
-            if b == b'"' {
-                self.skip_quoted_string();
-                continue;
-            }
-            if b == b'/' && self.peek_at(1) == Some(b'/') {
-                self.skip_line_comment();
-                continue;
-            }
-            if b == b'/' && self.peek_at(1) == Some(b'*') {
-                self.skip_block_comment();
-                continue;
-            }
-            if b == b'[' {
-                bracket_depth += 1;
-                self.advance();
-            } else if b == b']' {
-                bracket_depth -= 1;
-                if bracket_depth == 0 {
-                    content_end = self.pos;
-                }
-                self.advance();
-            } else {
-                self.advance();
-            }
-        }
-
-        if !is_inner
-            && let Some(raw_inner) = self.source.get(content_start..content_end)
-            && is_test_attribute(raw_inner)
-        {
-            self.pending_test_attr = true;
-        }
-    }
-
-    fn into_report(self) -> PolicyScanReport {
-        let mut unwrap_lines = Vec::new();
-        let mut expect_lines = Vec::new();
-        let mut unsafe_lines = Vec::new();
-
-        for v in &self.violations {
-            match v.kind {
-                PolicyViolationKind::UnwrapCall => unwrap_lines.push(v.line),
-                PolicyViolationKind::ExpectCall => expect_lines.push(v.line),
-                PolicyViolationKind::UnsafeCode => unsafe_lines.push(v.line),
-            }
-        }
-
-        PolicyScanReport {
-            unwrap_lines,
-            expect_lines,
-            unsafe_lines,
-            violations: self.violations,
-        }
-    }
-}
-
-fn is_ident_start(byte: u8) -> bool {
-    byte.is_ascii_alphabetic() || byte == b'_'
-}
-
-fn is_ident_continue(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn is_test_attribute(raw: &str) -> bool {
-    let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    if compact == "cfg(test)" || compact == "test" || compact.ends_with("::test") {
-        return true;
-    }
-    if compact.starts_with("cfg(all(")
-        && (compact.contains("(test,") || compact.contains(",test,") || compact.contains(",test)"))
-    {
-        return true;
-    }
-    false
 }

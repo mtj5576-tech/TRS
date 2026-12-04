@@ -14,6 +14,12 @@ pub enum McpError {
     #[error("invalid tool argument '{name}': {reason}")]
     InvalidArgument { name: &'static str, reason: String },
 
+    #[error("experience log path '{path}' escapes allowed workspace root '{workspace_root}'")]
+    PathOutsideWorkspace {
+        path: String,
+        workspace_root: String,
+    },
+
     #[error("unknown MCP tool '{name}'")]
     UnknownTool { name: String },
 

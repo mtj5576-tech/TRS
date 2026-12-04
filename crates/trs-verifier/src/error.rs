@@ -16,6 +16,12 @@ pub enum VerifierError {
         source: std::io::Error,
     },
 
+    #[error("external verification command '{command}' timed out after {timeout_ms}ms")]
+    Timeout { command: String, timeout_ms: u64 },
+
+    #[error("unsupported Rust toolchain configuration: {message}")]
+    UnsupportedToolchain { message: String },
+
     #[error("WebAssembly compilation error: {message}")]
     WasmCompile { message: String },
 

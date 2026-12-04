@@ -6,7 +6,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use trs_engine::{ConflictSeverity, IncrementalTrsSession};
 use trs_grammar::{compile_contract_lark_grammar, compile_intent_schema_grammar};
-use trs_verifier::{WasmExecRequest, run_wasm_sandbox, verify_rust_snippet};
+use trs_verifier::{
+    DEFAULT_MAX_MEMORY_BYTES, WasmExecRequest, run_wasm_sandbox, verify_rust_snippet,
+};
 
 #[derive(Debug, Deserialize)]
 struct BenchManifest {
@@ -76,7 +78,10 @@ pub struct FixtureOutcome {
     pub kind: &'static str,
     pub passed: bool,
     pub detail: String,
-    pub elapsed_us: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compile_us: Option<u64>,
+    pub exec_us: u64,
+    pub total_us: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -259,6 +264,7 @@ fn evaluate_wasm_fixture(bench_dir: &Path, case: &WasmFixtureCase) -> Result<Fix
         args: case.args.clone(),
         expected: case.expected,
         fuel_limit: case.fuel_limit,
+        max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
     };
     let report = run_wasm_sandbox(&req)?;
     let trapped = report.trap_reason.is_some();
@@ -285,7 +291,9 @@ fn evaluate_wasm_fixture(bench_dir: &Path, case: &WasmFixtureCase) -> Result<Fix
         kind: "wasm",
         passed,
         detail,
-        elapsed_us: report.elapsed_us,
+        compile_us: Some(report.compile_us),
+        exec_us: report.exec_us,
+        total_us: report.total_us,
     })
 }
 
@@ -313,11 +321,14 @@ fn evaluate_rust_fixture(bench_dir: &Path, case: &RustFixtureCase) -> Result<Fix
         report.policy_violations.len(),
         codes
     );
+    let total_us = report.elapsed_ms.saturating_mul(1_000);
     Ok(FixtureOutcome {
         file: case.file.clone(),
         kind: "rust",
         passed,
         detail,
-        elapsed_us: report.elapsed_ms.saturating_mul(1_000),
+        compile_us: Some(total_us),
+        exec_us: 0,
+        total_us,
     })
 }

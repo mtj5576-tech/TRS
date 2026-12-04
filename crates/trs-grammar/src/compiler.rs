@@ -257,22 +257,22 @@ fn render_contract_lark_grammar(contract: &IntentContract) -> String {
         .any(|c| matches!(c, HardConstraint::NoPanicInLib));
     let constraint_keywords = collect_constraint_keywords(&contract.constraints);
 
-    let mut out = String::with_capacity(768);
+    let mut out = String::with_capacity(1024);
     let _ = writeln!(
         out,
         "start: header contract_line task_line target_line constraints_line signature_line deliverable_block footer"
     );
-    let _ = writeln!(out, r#"header: "@trs_deliverable\n""#);
-    let _ = writeln!(out, r#"contract_line: "contract: " CONTRACT_ID "\n""#);
-    let _ = writeln!(out, r#"task_line: "task_kind: " TASK_KIND "\n""#);
-    let _ = writeln!(out, r#"target_line: "target_language: " TARGET_LANG "\n""#);
+    let _ = writeln!(out, r#"header: "@trs_deliverable" NL"#);
+    let _ = writeln!(out, r#"contract_line: "contract: " CONTRACT_ID NL"#);
+    let _ = writeln!(out, r#"task_line: "task_kind: " TASK_KIND NL"#);
+    let _ = writeln!(out, r#"target_line: "target_language: " TARGET_LANG NL"#);
 
     if constraint_keywords.is_empty() {
-        let _ = writeln!(out, r#"constraints_line: "constraints: []\n""#);
+        let _ = writeln!(out, r#"constraints_line: "constraints: []" NL"#);
     } else {
         let _ = writeln!(
             out,
-            r#"constraints_line: "constraints: [" constraint_list "]\n""#
+            r#"constraints_line: "constraints: [" constraint_list "]" NL"#
         );
         let _ = writeln!(
             out,
@@ -280,15 +280,16 @@ fn render_contract_lark_grammar(contract: &IntentContract) -> String {
         );
     }
 
-    let _ = writeln!(out, r#"signature_line: "signature: " SIGNATURE "\n""#);
+    let _ = writeln!(out, r#"signature_line: "signature: " SIGNATURE NL"#);
     let _ = writeln!(
         out,
-        r#"deliverable_block: "```" FENCE_LANG "\n" code_lines "```\n""#
+        r#"deliverable_block: "````" FENCE_LANG NL code_lines "````" NL"#
     );
     let _ = writeln!(out, "code_lines: CODE_LINE+");
-    let _ = writeln!(out, r#"footer: "@end_trs_deliverable" "\n"?"#);
+    let _ = writeln!(out, r#"footer: "@end_trs_deliverable" NL?"#);
     let _ = writeln!(out);
 
+    let _ = writeln!(out, r"NL: /\r?\n/");
     let _ = writeln!(
         out,
         r#"CONTRACT_ID: "{}""#,
@@ -321,21 +322,24 @@ fn render_contract_lark_grammar(contract: &IntentContract) -> String {
 
     let _ = writeln!(
         out,
-        r"RAW_CODE_LINE: /([^\r\n`][^\r\n]*|`([^\r\n`][^\r\n]*)?|`{{2}}([^\r\n`][^\r\n]*)?)?\n/"
+        r"RAW_CODE_LINE: /([^\r\n`][^\r\n]*|`([^\r\n`][^\r\n]*)?|`{{2}}([^\r\n`][^\r\n]*)?|`{{3}}([^\r\n`][^\r\n]*)?)?\r?\n/"
     );
 
     let mut code_line_terms = vec!["RAW_CODE_LINE"];
+    if target_lang == "rust" && (has_zero_unsafe || has_no_panic) {
+        let _ = writeln!(out, r"COMMENT_LINE: /[ \t]*\/\/[^\r\n]*\r?\n/");
+    }
     if target_lang == "rust" && has_zero_unsafe {
         let _ = writeln!(
             out,
-            r"FORBID_UNSAFE: /([^\r\n]*[^a-zA-Z0-9_\r\n])?unsafe([^a-zA-Z0-9_\r\n][^\r\n]*)?\n/"
+            r"FORBID_UNSAFE: ~COMMENT_LINE & /(([^\r\n]*[^a-zA-Z0-9_\r\n])?unsafe([ \t]*\{{[^\r\n]*|[ \t]+(async|const|extern|fn|trait|impl)([^a-zA-Z0-9_\r\n][^\r\n]*)?)|[^\r\n]*#[ \t]*!?[ \t]*\[[ \t]*unsafe[ \t]*\([^\r\n]*)\r?\n/"
         );
         code_line_terms.push("~FORBID_UNSAFE");
     }
     if target_lang == "rust" && has_no_panic {
         let _ = writeln!(
             out,
-            r"FORBID_PANIC: /[^\r\n]*(\.unwrap\(\)|\.expect\(|panic!\()[^\r\n]*\n/"
+            r"FORBID_PANIC: ~COMMENT_LINE & /([^\r\n]*\.[ \t]*(unwrap|expect)[ \t]*\([^\r\n]*|([^\r\n]*[^a-zA-Z0-9_\r\n])?(Option|Result)[ \t]*::[ \t]*(unwrap|expect)([^a-zA-Z0-9_\r\n][^\r\n]*)?|([^\r\n]*[^a-zA-Z0-9_\r\n])?(panic|todo|unimplemented|unreachable)[ \t]*![^\r\n]*)\r?\n/"
         );
         code_line_terms.push("~FORBID_PANIC");
     }

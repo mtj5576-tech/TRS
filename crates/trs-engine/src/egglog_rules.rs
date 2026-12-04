@@ -1,10 +1,9 @@
-use std::fmt::Write as _;
 use std::time::Instant;
 
-use egglog::ast::Literal;
+use egglog::ast::{Action, Command, Expr, Literal, RunConfig, Schedule};
 use egglog::prelude::{EGraph, exprs};
 use egglog::sort::S as EgglogString;
-use egglog::{Term, TermDag, TermId};
+use egglog::{Term, TermDag, TermId, span};
 use serde::{Deserialize, Serialize};
 use trs_ir::{HardConstraint, IntentContract, PipelineStep};
 
@@ -38,7 +37,10 @@ pub struct PipelineSimplification {
 }
 
 /// Complete L1 semantic analysis report for a single `IntentContract`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Semantic equality intentionally excludes the non-deterministic wall-clock `elapsed_us` metric
+/// so Salsa backdating and report comparisons remain deterministic.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisReport {
     pub contract_id: String,
     pub conflicts: Vec<SemanticConflict>,
@@ -46,6 +48,17 @@ pub struct AnalysisReport {
     pub simplification: PipelineSimplification,
     pub elapsed_us: u64,
 }
+
+impl PartialEq for AnalysisReport {
+    fn eq(&self, other: &Self) -> bool {
+        self.contract_id == other.contract_id
+            && self.conflicts == other.conflicts
+            && self.has_blocking_conflicts == other.has_blocking_conflicts
+            && self.simplification == other.simplification
+    }
+}
+
+impl Eq for AnalysisReport {}
 
 const EGGLOG_PRELUDE: &str = r#"
 ;; Hard constraint Datalog relations
@@ -167,10 +180,11 @@ const EGGLOG_PRELUDE: &str = r#"
 /// algebraic simplification rules, and extracts a deterministic `AnalysisReport`.
 pub fn analyze_contract(contract: &IntentContract) -> Result<AnalysisReport, EngineError> {
     let started = Instant::now();
-    let program = build_egglog_program(contract);
 
     let mut egraph = EGraph::default();
-    egraph.parse_and_run_program(Some("trs_l1_engine.egg".to_owned()), &program)?;
+    egraph.parse_and_run_program(Some("trs_l1_prelude.egg".to_owned()), EGGLOG_PRELUDE)?;
+    let commands = build_contract_commands(contract);
+    egraph.run_program(commands)?;
 
     let conflicts = collect_conflicts(&egraph)?;
     let has_blocking_conflicts = conflicts
@@ -203,28 +217,69 @@ pub fn analyze_contract(contract: &IntentContract) -> Result<AnalysisReport, Eng
     })
 }
 
-fn build_egglog_program(contract: &IntentContract) -> String {
-    let mut program = String::with_capacity(EGGLOG_PRELUDE.len() + 1024);
-    program.push_str(EGGLOG_PRELUDE);
-    program.push('\n');
+/// Builds typed Egglog AST commands for contract constraints, pipeline steps, and saturation.
+///
+/// Using typed `Literal::String` expressions directly avoids text-serialization injection and
+/// bypasses Egglog 3.0's limited string escape lexer (which only recognizes `\n`, `\t`, `\\`, `\"`
+/// and rejects `\r`), ensuring arbitrary UTF-8 including `\r\n` round-trips losslessly.
+fn build_contract_commands(contract: &IntentContract) -> Vec<Command> {
+    let mut commands = Vec::with_capacity(contract.constraints.len() * 3 + 2);
 
     for (idx, constraint) in contract.constraints.iter().enumerate() {
         let key = constraint_key(constraint);
-        let escaped_key = escape_egglog_string(&key);
         let entry_idx = i64::try_from(idx).unwrap_or(i64::MAX);
-        let _ = writeln!(program, "(RawConstraintEntry {entry_idx} {escaped_key})");
-        let _ = writeln!(program, "(HasConstraint {escaped_key})");
+        commands.push(Command::Action(Action::Expr(
+            span!(),
+            exprs::call(
+                "RawConstraintEntry",
+                vec![exprs::int(entry_idx), exprs::string(&key)],
+            ),
+        )));
+        commands.push(Command::Action(Action::Expr(
+            span!(),
+            exprs::call("HasConstraint", vec![exprs::string(&key)]),
+        )));
         if let HardConstraint::MaxDependencies { limit } = constraint {
-            let _ = writeln!(program, "(HasMaxDependencies {})", i64::from(*limit));
+            commands.push(Command::Action(Action::Expr(
+                span!(),
+                exprs::call("HasMaxDependencies", vec![exprs::int(i64::from(*limit))]),
+            )));
         }
     }
 
-    let pipeline_expr = encode_pipeline(&contract.pipeline);
-    let _ = writeln!(program, "(let $pipeline {pipeline_expr})");
-    program.push_str(
-        "(run-schedule (saturate (run conflict-rules)) (saturate (run simplify-pipeline)))\n",
-    );
-    program
+    commands.push(Command::Action(Action::Let(
+        span!(),
+        "$pipeline".to_owned(),
+        encode_pipeline_expr(&contract.pipeline),
+    )));
+
+    commands.push(Command::RunSchedule(Schedule::Sequence(
+        span!(),
+        vec![
+            Schedule::Saturate(
+                span!(),
+                Box::new(Schedule::Run(
+                    span!(),
+                    RunConfig {
+                        ruleset: "conflict-rules".to_owned(),
+                        until: None,
+                    },
+                )),
+            ),
+            Schedule::Saturate(
+                span!(),
+                Box::new(Schedule::Run(
+                    span!(),
+                    RunConfig {
+                        ruleset: "simplify-pipeline".to_owned(),
+                        until: None,
+                    },
+                )),
+            ),
+        ],
+    )));
+
+    commands
 }
 
 fn constraint_key(constraint: &HardConstraint) -> String {
@@ -253,51 +308,36 @@ fn constraint_key(constraint: &HardConstraint) -> String {
     }
 }
 
-fn encode_pipeline(steps: &[PipelineStep]) -> String {
-    steps.iter().rev().fold("(PNil)".to_owned(), |tail, step| {
-        format!("(PCons {} {tail})", encode_step(step))
-    })
+fn encode_pipeline_expr(steps: &[PipelineStep]) -> Expr {
+    steps
+        .iter()
+        .rev()
+        .fold(exprs::call("PNil", vec![]), |tail, step| {
+            exprs::call("PCons", vec![encode_step_expr(step), tail])
+        })
 }
 
-fn encode_step(step: &PipelineStep) -> String {
+fn encode_step_expr(step: &PipelineStep) -> Expr {
     match step {
         PipelineStep::ParseInput { format } => {
-            format!("(ParseInput {})", escape_egglog_string(format))
+            exprs::call("ParseInput", vec![exprs::string(format)])
         }
-        PipelineStep::ValidateSchema => "(ValidateSchema)".to_owned(),
-        PipelineStep::NormalizeData => "(NormalizeData)".to_owned(),
+        PipelineStep::ValidateSchema => exprs::call("ValidateSchema", vec![]),
+        PipelineStep::NormalizeData => exprs::call("NormalizeData", vec![]),
         PipelineStep::Transform {
             name,
             idempotent: true,
-        } => format!("(TransformIdem {})", escape_egglog_string(name)),
+        } => exprs::call("TransformIdem", vec![exprs::string(name)]),
         PipelineStep::Transform {
             name,
             idempotent: false,
-        } => format!("(TransformNonIdem {})", escape_egglog_string(name)),
-        PipelineStep::CacheResult => "(CacheResult)".to_owned(),
+        } => exprs::call("TransformNonIdem", vec![exprs::string(name)]),
+        PipelineStep::CacheResult => exprs::call("CacheResult", vec![]),
         PipelineStep::SerializeOutput { format } => {
-            format!("(SerializeOutput {})", escape_egglog_string(format))
+            exprs::call("SerializeOutput", vec![exprs::string(format)])
         }
-        PipelineStep::VerifyContract => "(VerifyContract)".to_owned(),
+        PipelineStep::VerifyContract => exprs::call("VerifyContract", vec![]),
     }
-}
-
-/// Formats a Rust string as an Egglog double-quoted string literal using only escape sequences
-/// accepted by the Egglog 3.0 lexer (`\\`, `\"`, `\n`, `\t`).
-fn escape_egglog_string(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 2);
-    out.push('"');
-    for ch in raw.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn collect_conflicts(egraph: &EGraph) -> Result<Vec<SemanticConflict>, EngineError> {

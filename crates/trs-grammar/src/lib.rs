@@ -132,12 +132,12 @@ mod tests {
             "target_language: rust\n",
             "constraints: [zero_unsafe, no_panic_in_lib]\n",
             "signature: pub fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ParseError>\n",
-            "```rust\n",
+            "````rust\n",
             "#![forbid(unsafe_code)]\n",
             "pub fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ParseError> {\n",
             "    Ok(input.lines().map(|l| l.split(',').map(str::to_owned).collect()).collect())\n",
             "}\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable\n",
         );
 
@@ -170,11 +170,11 @@ mod tests {
             "target_language: rust\n",
             "constraints: [zero_unsafe]\n",
             "signature: pub fn parse_csv(input: &str) -> usize\n",
-            "```rust\n",
+            "````rust\n",
             "pub fn parse_csv(input: &str) -> usize {\n",
             "    unsafe { input.len() }\n",
             "}\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable\n",
         );
         let rejected_unsafe = validate_text_with_lark(&artifact.grammar_source, unsafe_payload)
@@ -190,11 +190,11 @@ mod tests {
             "target_language: rust\n",
             "constraints: [no_panic_in_lib]\n",
             "signature: pub fn parse_csv(input: &str) -> usize\n",
-            "```rust\n",
+            "````rust\n",
             "pub fn parse_csv(input: &str) -> usize {\n",
             "    input.lines().next().unwrap().len()\n",
             "}\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable\n",
         );
         let rejected_panic = validate_text_with_lark(&artifact.grammar_source, panic_payload)
@@ -234,9 +234,9 @@ mod tests {
             "target_language: wasm_wat\n",
             "constraints: [deterministic_output]\n",
             "signature: (export \"hash\" (func $hash (param i64) (result i64)))\n",
-            "```wat\n",
+            "````wat\n",
             "(module (func $hash (export \"hash\") (param i64) (result i64) local.get 0))\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable",
         );
         let res = validate_text_with_lark(&wasm_artifact.grammar_source, wasm_payload)
@@ -271,9 +271,9 @@ mod tests {
             "target_language: rust\n",
             "constraints: []\n",
             "signature: pub fn run() -> bool\n",
-            "```rust\n",
+            "````rust\n",
             "pub fn run() -> bool { true }\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable\n",
         );
         let min_res = validate_text_with_lark(&min_artifact.grammar_source, min_payload)
@@ -399,10 +399,10 @@ mod tests {
             "target_language: wasm_component\n",
             "constraints: [deterministic_output, custom:tier\"1]\n",
             "signature: world sandbox-world\n",
-            "```wit\n",
+            "````wit\n",
             "// 中文注释与多字节UTF-8验证\n",
             "world sandbox-world { export run: func() -> s64; }\n",
-            "```\n",
+            "````\n",
             "@end_trs_deliverable\n",
         );
         let ok = validate_text_with_lark(&artifact.grammar_source, payload)
@@ -419,5 +419,133 @@ mod tests {
         assert!(!bad.accepted);
         assert!(bad.stopped_at_byte.is_some());
         assert!(bad.diagnostic.is_some());
+    }
+
+    #[test]
+    fn lark_accepts_crlf_doc_test_fences_and_comment_mentions() {
+        let contract = sample_rust_contract();
+        let artifact =
+            compile_contract_lark_grammar(&contract).expect("compile contract Lark grammar");
+
+        // Windows CRLF (\r\n), embedded ```rust doc-test fences, and comment mentioning unsafe/panic!.
+        let crlf_payload = concat!(
+            "@trs_deliverable\r\n",
+            "contract: refactor-csv-parser\r\n",
+            "task_kind: refactor\r\n",
+            "target_language: rust\r\n",
+            "constraints: [zero_unsafe, no_panic_in_lib]\r\n",
+            "signature: pub fn parse_csv(input: &str) -> Result<Vec<String>, ParseError>\r\n",
+            "````rust\r\n",
+            "#![forbid(unsafe_code)]\r\n",
+            "// mentions unsafe and panic! in comment\r\n",
+            "/// Parses CSV rows safely.\r\n",
+            "///\r\n",
+            "/// ```rust\r\n",
+            "/// let rows = parse_csv(\"a,b\").unwrap();\r\n",
+            "/// assert_eq!(rows.len(), 2);\r\n",
+            "/// ```\r\n",
+            "pub fn parse_csv(input: &str) -> Result<Vec<String>, ParseError> {\r\n",
+            "    let fallback = input.lines().next().unwrap_or(\"\");\r\n",
+            "    Ok(fallback.split(',').map(str::to_owned).collect())\r\n",
+            "}\r\n",
+            "````\r\n",
+            "@end_trs_deliverable\r\n",
+        );
+
+        let res = validate_text_with_lark(&artifact.grammar_source, crlf_payload)
+            .expect("CRLF deliverable validation should run cleanly");
+        assert!(
+            res.accepted,
+            "expected CRLF + doc-test + comment deliverable to be accepted, diagnostic: {:?}",
+            res.diagnostic
+        );
+    }
+
+    #[test]
+    fn lark_rejects_rust_2024_unsafe_and_expanded_panic_constructs() {
+        let contract = sample_rust_contract();
+        let artifact =
+            compile_contract_lark_grammar(&contract).expect("compile contract Lark grammar");
+
+        let wrap_code = |body: &str| {
+            format!(
+                concat!(
+                    "@trs_deliverable\n",
+                    "contract: refactor-csv-parser\n",
+                    "task_kind: refactor\n",
+                    "target_language: rust\n",
+                    "constraints: [zero_unsafe, no_panic_in_lib]\n",
+                    "signature: pub fn parse_csv(input: &str) -> usize\n",
+                    "````rust\n",
+                    "{}\n",
+                    "````\n",
+                    "@end_trs_deliverable\n",
+                ),
+                body
+            )
+        };
+
+        let forbidden_cases = [
+            (
+                "unsafe async fn",
+                "pub unsafe async fn parse_csv(input: &str) -> usize { input.len() }",
+            ),
+            (
+                "unsafe const fn",
+                "pub unsafe const fn helper() -> usize { 1 }",
+            ),
+            (
+                "unsafe extern block",
+                "unsafe extern \"C\" { fn c_parse(); }",
+            ),
+            ("unsafe trait", "unsafe trait RawParser {}"),
+            ("unsafe impl", "unsafe impl Send for Parser {}"),
+            (
+                "rust 2024 unsafe attr",
+                "#[unsafe(no_mangle)]\npub fn parse_csv(input: &str) -> usize { input.len() }",
+            ),
+            (
+                "todo macro",
+                "pub fn parse_csv(_input: &str) -> usize { todo!() }",
+            ),
+            (
+                "unimplemented macro",
+                "pub fn parse_csv(_input: &str) -> usize { unimplemented!() }",
+            ),
+            (
+                "unreachable macro",
+                "pub fn parse_csv(_input: &str) -> usize { unreachable!() }",
+            ),
+            (
+                "ufcs option unwrap",
+                "pub fn parse_csv(input: &str) -> usize { Option::unwrap(input.lines().next()).len() }",
+            ),
+            (
+                "ufcs result expect",
+                "pub fn parse_csv(input: &str) -> usize { Result::expect(Ok::<_, ()>(input), \"err\").len() }",
+            ),
+            (
+                "whitespace unwrap",
+                "pub fn parse_csv(input: &str) -> usize { input.lines().next(). unwrap ().len() }",
+            ),
+            (
+                "whitespace expect",
+                "pub fn parse_csv(input: &str) -> usize { input.lines().next() . expect (\"bad\").len() }",
+            ),
+        ];
+
+        for (label, code) in forbidden_cases {
+            let payload = wrap_code(code);
+            let res = validate_text_with_lark(&artifact.grammar_source, &payload)
+                .expect("llguidance validation should run cleanly");
+            assert!(
+                !res.accepted,
+                "expected L0 grammar to reject {label}, but it was accepted"
+            );
+            assert!(
+                res.stopped_at_byte.is_some(),
+                "expected rejection offset for {label}"
+            );
+        }
     }
 }

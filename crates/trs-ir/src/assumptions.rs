@@ -29,21 +29,22 @@ pub struct AssumptionsReport {
 /// Inspects an `IntentContract` for missing specifications and evaluates whether
 /// human confirmation is required according to `HumanAgencyLevel`.
 pub fn check_assumptions(contract: &IntentContract) -> AssumptionsReport {
-    let detected = detect_underspecified_gaps(contract);
+    let detected_gaps: Vec<ExplicitAssumption> = detect_underspecified_gaps(contract)
+        .into_iter()
+        .filter(|gap| {
+            !contract
+                .assumptions
+                .iter()
+                .any(|existing| existing.id == gap.id || existing.field == gap.field)
+        })
+        .collect();
+
     let mut all_unconfirmed: Vec<&ExplicitAssumption> = contract
         .assumptions
         .iter()
         .filter(|a| matches!(a.status, AssumptionStatus::Unconfirmed))
         .collect();
-    for gap in &detected {
-        let already_tracked = contract
-            .assumptions
-            .iter()
-            .any(|existing| existing.id == gap.id || existing.field == gap.field);
-        if !already_tracked {
-            all_unconfirmed.push(gap);
-        }
-    }
+    all_unconfirmed.extend(detected_gaps.iter());
 
     let threshold = blocking_threshold(contract.agency_level);
     let blocking_questions: Vec<ClarificationQuestion> = all_unconfirmed
@@ -62,7 +63,7 @@ pub fn check_assumptions(contract: &IntentContract) -> AssumptionsReport {
         })
         .collect();
 
-    let total_assumptions = contract.assumptions.len() + detected.len();
+    let total_assumptions = contract.assumptions.len() + detected_gaps.len();
     let can_proceed_automatically = blocking_questions.is_empty();
 
     AssumptionsReport {
@@ -70,7 +71,7 @@ pub fn check_assumptions(contract: &IntentContract) -> AssumptionsReport {
         agency_level: contract.agency_level,
         total_assumptions,
         blocking_questions,
-        detected_gaps: detected,
+        detected_gaps,
         can_proceed_automatically,
     }
 }

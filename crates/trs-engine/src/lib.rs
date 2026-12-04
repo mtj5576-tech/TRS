@@ -565,4 +565,75 @@ mod tests {
             serde_json::from_str(&encoded).expect("SessionAnalysis deserializes");
         assert_eq!(decoded, result);
     }
+
+    #[test]
+    fn analysis_report_equality_ignores_non_deterministic_elapsed_us() {
+        let contract = sample_contract(
+            vec![HardConstraint::ZeroUnsafe, HardConstraint::NoPanicInLib],
+            vec![
+                PipelineStep::ValidateSchema,
+                PipelineStep::ValidateSchema,
+                PipelineStep::VerifyContract,
+            ],
+        );
+
+        let mut report_a = analyze_contract(&contract).expect("first analysis should succeed");
+        let mut report_b = report_a.clone();
+        report_a.elapsed_us = 12;
+        report_b.elapsed_us = 999_999;
+
+        assert_eq!(report_a, report_b);
+
+        // Changing any semantic field must make the reports unequal.
+        let mut different = report_a.clone();
+        different.has_blocking_conflicts = true;
+        assert_ne!(report_a, different);
+    }
+
+    #[test]
+    fn crlf_strings_round_trip_losslessly_through_egglog() {
+        let crlf_payload = "row1\r\nrow2\r\n\"quoted\"\\slash\t\r";
+        let contract = sample_contract(
+            vec![HardConstraint::Custom {
+                key: "crlf\r\nkey".to_owned(),
+                value: crlf_payload.to_owned(),
+            }],
+            vec![
+                PipelineStep::ParseInput {
+                    format: crlf_payload.to_owned(),
+                },
+                PipelineStep::Transform {
+                    name: crlf_payload.to_owned(),
+                    idempotent: true,
+                },
+                PipelineStep::Transform {
+                    name: crlf_payload.to_owned(),
+                    idempotent: true,
+                },
+                PipelineStep::SerializeOutput {
+                    format: crlf_payload.to_owned(),
+                },
+            ],
+        );
+
+        let report = analyze_contract(&contract).expect("CRLF strings should round-trip cleanly");
+        assert_eq!(report.simplification.original_steps, 4);
+        assert_eq!(report.simplification.simplified_steps, 3);
+        assert_eq!(report.simplification.steps_eliminated, 1);
+        assert_eq!(
+            report.simplification.simplified_pipeline,
+            vec![
+                PipelineStep::ParseInput {
+                    format: crlf_payload.to_owned(),
+                },
+                PipelineStep::Transform {
+                    name: crlf_payload.to_owned(),
+                    idempotent: true,
+                },
+                PipelineStep::SerializeOutput {
+                    format: crlf_payload.to_owned(),
+                },
+            ]
+        );
+    }
 }

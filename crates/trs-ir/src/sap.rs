@@ -20,11 +20,11 @@ pub fn parse_contract_sap(raw_input: &str) -> Result<SapParseReport, IrError> {
 
     let extracted = extract_json_block(raw_input, &mut repairs);
     let no_comments = strip_json_comments(&extracted, &mut repairs);
-    let no_trailing = strip_trailing_commas(&no_comments, &mut repairs);
-    let normalized_quotes = repair_single_quoted_strings(&no_trailing, &mut repairs);
+    let normalized_quotes = repair_single_quoted_strings(&no_comments, &mut repairs);
+    let no_trailing = strip_trailing_commas(&normalized_quotes, &mut repairs);
 
     let mut value: Value =
-        serde_json::from_str(&normalized_quotes).map_err(|err| IrError::SapParseFailed {
+        serde_json::from_str(&no_trailing).map_err(|err| IrError::SapParseFailed {
             message: err.to_string(),
             repairs_attempted: repairs.clone(),
         })?;
@@ -45,55 +45,169 @@ pub fn parse_contract_sap(raw_input: &str) -> Result<SapParseReport, IrError> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuoteState {
+    None,
+    Double,
+    Single,
+}
+
+struct FencedBlock<'a> {
+    info: &'a str,
+    body: &'a str,
+}
+
 fn extract_json_block(raw: &str, repairs: &mut Vec<String>) -> String {
     let trimmed = raw.trim();
 
-    if let Some(fence_start) = trimmed.find("```") {
-        let after_open = &trimmed[fence_start + 3..];
-        let body_start = after_open.find('\n').map_or(0, |idx| idx + 1);
-        let body = &after_open[body_start..];
-        if let Some(fence_end) = body.rfind("```") {
-            repairs.push("extracted JSON payload from markdown code fence".to_owned());
-            return body[..fence_end].trim().to_owned();
-        }
+    if let Some(fenced) = extract_preferred_fenced_block(trimmed) {
+        repairs.push("extracted JSON payload from markdown code fence".to_owned());
+        return fenced.to_owned();
     }
 
-    if let (Some(first_brace), Some(last_brace)) = (trimmed.find('{'), trimmed.rfind('}'))
-        && (first_brace > 0 || last_brace + 1 < trimmed.len())
-        && first_brace < last_brace
-    {
-        repairs.push("trimmed surrounding prose outside root JSON object".to_owned());
-        return trimmed[first_brace..=last_brace].to_owned();
+    if let Some((start, end)) = extract_balanced_object(trimmed) {
+        if start > 0 || end + 1 < trimmed.len() {
+            repairs.push("trimmed surrounding prose outside root JSON object".to_owned());
+        }
+        return trimmed[start..=end].to_owned();
     }
 
     trimmed.to_owned()
+}
+
+fn extract_preferred_fenced_block(trimmed: &str) -> Option<&str> {
+    let mut blocks = Vec::new();
+    let mut cursor = 0;
+
+    while let Some(rel_open) = trimmed[cursor..].find("```") {
+        let open_end = cursor + rel_open + 3;
+        let remaining = &trimmed[open_end..];
+        let Some(rel_close) = remaining.find("```") else {
+            break;
+        };
+        let inside = &remaining[..rel_close];
+        let (info, body) = match inside.find('\n') {
+            Some(nl) => (inside[..nl].trim(), inside[nl + 1..].trim()),
+            None => ("", inside.trim()),
+        };
+        blocks.push(FencedBlock { info, body });
+        cursor = open_end + rel_close + 3;
+    }
+
+    let is_json_fence = |info: &str| {
+        info.split_whitespace().next().is_some_and(|tag| {
+            tag.eq_ignore_ascii_case("json") || tag.eq_ignore_ascii_case("jsonc")
+        })
+    };
+
+    blocks
+        .iter()
+        .find(|block| is_json_fence(block.info) && block.body.starts_with('{'))
+        .or_else(|| blocks.iter().find(|block| is_json_fence(block.info)))
+        .or_else(|| blocks.iter().find(|block| block.body.starts_with('{')))
+        .map(|block| block.body)
+}
+
+fn extract_balanced_object(input: &str) -> Option<(usize, usize)> {
+    let mut iter = input.char_indices().peekable();
+    let mut quote = QuoteState::None;
+    let mut escaped = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut depth: usize = 0;
+    let mut start_idx: Option<usize> = None;
+
+    while let Some((idx, c)) = iter.next() {
+        if in_line_comment {
+            if c == '\n' {
+                in_line_comment = false;
+            }
+            continue;
+        }
+        if in_block_comment {
+            if c == '*' && iter.peek().is_some_and(|(_, next)| *next == '/') {
+                let _ = iter.next();
+                in_block_comment = false;
+            }
+            continue;
+        }
+        if quote != QuoteState::None {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if (quote == QuoteState::Double && c == '"')
+                || (quote == QuoteState::Single && c == '\'')
+            {
+                quote = QuoteState::None;
+            }
+            continue;
+        }
+
+        match c {
+            '/' if iter.peek().is_some_and(|(_, next)| *next == '/') => {
+                let _ = iter.next();
+                in_line_comment = true;
+            }
+            '/' if iter.peek().is_some_and(|(_, next)| *next == '*') => {
+                let _ = iter.next();
+                in_block_comment = true;
+            }
+            '"' => quote = QuoteState::Double,
+            '\'' => quote = QuoteState::Single,
+            '{' => {
+                if depth == 0 {
+                    start_idx = Some(idx);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    return start_idx.map(|start| (start, idx));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
 }
 
 fn strip_json_comments(input: &str, repairs: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(input.len());
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
-    let mut in_string = false;
+    let mut quote = QuoteState::None;
     let mut escaped = false;
     let mut removed = false;
 
     while i < chars.len() {
         let c = chars[i];
-        if in_string {
+        if quote != QuoteState::None {
             out.push(c);
             if escaped {
                 escaped = false;
             } else if c == '\\' {
                 escaped = true;
-            } else if c == '"' {
-                in_string = false;
+            } else if (quote == QuoteState::Double && c == '"')
+                || (quote == QuoteState::Single && c == '\'')
+            {
+                quote = QuoteState::None;
             }
             i += 1;
             continue;
         }
 
         if c == '"' {
-            in_string = true;
+            quote = QuoteState::Double;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+
+        if c == '\'' {
+            quote = QuoteState::Single;
             out.push(c);
             i += 1;
             continue;
@@ -102,7 +216,7 @@ fn strip_json_comments(input: &str, repairs: &mut Vec<String>) -> String {
         if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
             removed = true;
             i += 2;
-            while i < chars.len() && chars[i] != '\n' {
+            while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
                 i += 1;
             }
             continue;
@@ -132,27 +246,36 @@ fn strip_trailing_commas(input: &str, repairs: &mut Vec<String>) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
-    let mut in_string = false;
+    let mut quote = QuoteState::None;
     let mut escaped = false;
     let mut removed = false;
 
     while i < chars.len() {
         let c = chars[i];
-        if in_string {
+        if quote != QuoteState::None {
             out.push(c);
             if escaped {
                 escaped = false;
             } else if c == '\\' {
                 escaped = true;
-            } else if c == '"' {
-                in_string = false;
+            } else if (quote == QuoteState::Double && c == '"')
+                || (quote == QuoteState::Single && c == '\'')
+            {
+                quote = QuoteState::None;
             }
             i += 1;
             continue;
         }
 
         if c == '"' {
-            in_string = true;
+            quote = QuoteState::Double;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+
+        if c == '\'' {
+            quote = QuoteState::Single;
             out.push(c);
             i += 1;
             continue;
@@ -186,47 +309,62 @@ fn repair_single_quoted_strings(input: &str, repairs: &mut Vec<String>) -> Strin
     }
 
     let mut out = String::with_capacity(input.len());
-    let mut in_double = false;
-    let mut in_single = false;
+    let mut quote = QuoteState::None;
     let mut escaped = false;
     let mut changed = false;
 
     for c in input.chars() {
-        if in_double {
-            out.push(c);
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                in_double = false;
+        match quote {
+            QuoteState::Double => {
+                out.push(c);
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    quote = QuoteState::None;
+                }
             }
-        } else if in_single {
-            if escaped {
-                out.push(c);
-                escaped = false;
-            } else if c == '\\' {
-                out.push(c);
-                escaped = true;
-            } else if c == '\'' {
-                in_single = false;
-                out.push('"');
-            } else if c == '"' {
-                out.push('\\');
-                out.push('"');
-            } else {
-                out.push(c);
+            QuoteState::Single => {
+                if escaped {
+                    match c {
+                        '\'' => out.push('\''),
+                        '\\' => out.push_str(r"\\"),
+                        '"' => out.push_str(r#"\""#),
+                        other => {
+                            out.push('\\');
+                            out.push(other);
+                        }
+                    }
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '\'' {
+                    quote = QuoteState::None;
+                    out.push('"');
+                } else if c == '"' {
+                    out.push_str(r#"\""#);
+                } else {
+                    out.push(c);
+                }
             }
-        } else if c == '"' {
-            in_double = true;
-            out.push(c);
-        } else if c == '\'' {
-            in_single = true;
-            changed = true;
-            out.push('"');
-        } else {
-            out.push(c);
+            QuoteState::None => {
+                if c == '"' {
+                    quote = QuoteState::Double;
+                    out.push(c);
+                } else if c == '\'' {
+                    quote = QuoteState::Single;
+                    changed = true;
+                    out.push('"');
+                } else {
+                    out.push(c);
+                }
+            }
         }
+    }
+
+    if quote == QuoteState::Single && escaped {
+        out.push('\\');
     }
 
     if changed {
